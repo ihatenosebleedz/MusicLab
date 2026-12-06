@@ -166,6 +166,29 @@ public final class AppState: ObservableObject {
     private let searchDebouncer = SearchDebouncer()
     /// Deep-linked search waiting to be consumed by `SearchView`.
     @Published public var pendingSearchRequest: PendingSearchRequest? = nil
+    /// Deep-linked import URL received while signed out; submitted after login.
+    private var pendingImportURL: String? = nil
+
+    // Authentication
+    @Published public var currentUser: BackendUser? = nil
+    @Published public var userAvatarData: Data? = nil
+    @Published public var isUpdatingAvatar: Bool = false
+    @Published public var serverCanSelectDestination: Bool? = nil
+    @Published public var authUsername: String = ""
+    @Published public var isSigningIn: Bool = false
+    @Published public var authErrorMessage: String? = nil
+
+    public var isAuthenticated: Bool {
+        currentUser != nil && !serverConfig.bearerToken.isEmpty
+    }
+
+    public var canSelectDestination: Bool {
+        serverCanSelectDestination ?? (currentUser?.role == "admin")
+    }
+
+    private var effectiveSubmissionDestinationId: String? {
+        canSelectDestination ? selectedDestinationId : nil
+    }
     
     public enum ToastKind: Sendable {
         case success, error, info
@@ -181,6 +204,8 @@ public final class AppState: ObservableObject {
     
     private enum DefaultsKey {
         static let serverConfig = "MusicLab.ServerConfig"
+        static let currentUser = "MusicLab.CurrentUser"
+        static let lastUsername = "MusicLab.LastUsername"
         static let onboardingComplete = "MusicLab.OnboardingComplete"
         static let accent = "MusicLab.Accent"
         static let destination = "MusicLab.Destination"
@@ -189,6 +214,7 @@ public final class AppState: ObservableObject {
         static let trackedActiveJobIds = "MusicLab.TrackedActiveJobIds"
         static let devMode = "MusicLab.DevMode"
         static let dismissedJobIds = "MusicLab.DismissedJobIds"
+        static let avatarVersion = "MusicLab.AvatarVersion"
     }
     
     public let authService = AppleMusicAuthService.shared
@@ -201,18 +227,20 @@ public final class AppState: ObservableObject {
         notificationDelegate.appState = self
         UNUserNotificationCenter.current().delegate = notificationDelegate
         #endif
-        // Load saved settings if any
+        // Load saved settings and active user profile first so per-user stores resolve cleanly.
         loadAccent()
+        loadCurrentUser()
+        loadCachedAvatarForCurrentUser()
         loadDestination()
         loadNotificationPreference()
         loadNotificationJobHistory()
         loadDevMode()
         loadDismissedJobIds()
         loadSavedConfig()
-        if hasCompletedOnboarding {
+        if isAuthenticated {
             Task { await self.syncNotificationAuthorization(requestIfNotDetermined: self.notifyOnCompletion) }
         }
-        if !serverConfig.backendUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if isAuthenticated && !serverConfig.backendUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             testServerConnection()
         }
         startPolling()
@@ -245,18 +273,214 @@ public final class AppState: ObservableObject {
         return id
     }
     
-    /// Loads the persisted destination choice (`nil` = server default).
+    /// Scopes UserDefaults keys to the active user so multiple logins never mix state.
+    private func userScopedKey(_ base: String) -> String {
+        guard let userId = currentUser?.id, !userId.isEmpty else { return base }
+        return "\(base).\(userId)"
+    }
+
+    private func loadCurrentUser() {
+        authUsername = UserDefaults.standard.string(forKey: DefaultsKey.lastUsername) ?? ""
+        if let data = UserDefaults.standard.data(forKey: DefaultsKey.currentUser),
+           let user = try? JSONDecoder().decode(BackendUser.self, from: data) {
+            currentUser = user
+            if authUsername.isEmpty {
+                authUsername = user.username
+            }
+        } else {
+            currentUser = nil
+        }
+    }
+
+    private func saveCurrentUser(_ user: BackendUser) {
+        currentUser = user
+        authUsername = user.username
+        UserDefaults.standard.set(user.username, forKey: DefaultsKey.lastUsername)
+        if let data = try? JSONEncoder().encode(user) {
+            UserDefaults.standard.set(data, forKey: DefaultsKey.currentUser)
+        }
+    }
+
+    private func clearCurrentUser() {
+        currentUser = nil
+        userAvatarData = nil
+        serverCanSelectDestination = nil
+        UserDefaults.standard.removeObject(forKey: DefaultsKey.currentUser)
+    }
+
+    private func avatarCacheURL(for userId: String) -> URL? {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
+            return nil
+        }
+        return caches
+            .appendingPathComponent("MusicLabAvatars", isDirectory: true)
+            .appendingPathComponent("\(userId).dat")
+    }
+
+    private func loadCachedAvatarForCurrentUser() {
+        guard let user = currentUser else {
+            userAvatarData = nil
+            return
+        }
+        guard user.avatarUpdatedAt != nil,
+              let fileUrl = avatarCacheURL(for: user.id),
+              let data = try? Data(contentsOf: fileUrl),
+              !data.isEmpty else {
+            userAvatarData = nil
+            return
+        }
+        userAvatarData = data
+    }
+
+    private func saveAvatarCache(_ data: Data?, version: String?, for userId: String) {
+        let versionKey = "\(DefaultsKey.avatarVersion).\(userId)"
+        if let data, let version, let fileUrl = avatarCacheURL(for: userId) {
+            try? FileManager.default.createDirectory(
+                at: fileUrl.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try? data.write(to: fileUrl, options: .atomic)
+            UserDefaults.standard.set(version, forKey: versionKey)
+            if currentUser?.id == userId {
+                userAvatarData = data
+            }
+        } else {
+            if let fileUrl = avatarCacheURL(for: userId) {
+                try? FileManager.default.removeItem(at: fileUrl)
+            }
+            UserDefaults.standard.removeObject(forKey: versionKey)
+            if currentUser?.id == userId {
+                userAvatarData = nil
+            }
+        }
+    }
+
+    public func syncUserAvatarIfNeeded() async {
+        guard isAuthenticated, let user = currentUser else {
+            userAvatarData = nil
+            return
+        }
+        guard let remoteVersion = user.avatarUpdatedAt else {
+            saveAvatarCache(nil, version: nil, for: user.id)
+            return
+        }
+        let versionKey = "\(DefaultsKey.avatarVersion).\(user.id)"
+        let cachedVersion = UserDefaults.standard.string(forKey: versionKey)
+        if cachedVersion == remoteVersion,
+           let fileUrl = avatarCacheURL(for: user.id),
+           let localData = try? Data(contentsOf: fileUrl),
+           !localData.isEmpty {
+            if userAvatarData != localData {
+                userAvatarData = localData
+            }
+            return
+        }
+        guard isServerOnline else { return }
+        do {
+            if let fetched = try await backendClient.fetchAvatar(
+                baseUrl: serverConfig.backendUrl,
+                token: serverConfig.bearerToken,
+                userId: user.id
+            ) {
+                saveAvatarCache(fetched, version: remoteVersion, for: user.id)
+            } else {
+                saveAvatarCache(nil, version: nil, for: user.id)
+            }
+        } catch BackendClientError.unauthorized {
+            handleSessionExpired()
+        } catch {
+            print("[AppState] Error fetching avatar: \(error.localizedDescription)")
+        }
+    }
+
+    #if os(iOS)
+    private func normalizeAvatarImage(_ rawData: Data) -> (data: Data, mimeType: String)? {
+        guard let image = UIImage(data: rawData) else { return nil }
+        let maxDim: CGFloat = 512
+        let size = image.size
+        let scale = min(1.0, maxDim / max(size.width, size.height, 1))
+        let targetSize = CGSize(
+            width: max(1, round(size.width * scale)),
+            height: max(1, round(size.height * scale))
+        )
+        let renderer = UIGraphicsImageRenderer(size: targetSize)
+        let rendered = renderer.image { _ in
+            image.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+        guard let jpeg = rendered.jpegData(compressionQuality: 0.82) else { return nil }
+        return (jpeg, "image/jpeg")
+    }
+    #endif
+
+    public func uploadAvatar(rawImageData: Data) async {
+        guard isAuthenticated, isServerOnline else {
+            showToast("Server's offline — connect to update your photo", kind: .info)
+            return
+        }
+        #if os(iOS)
+        guard let prepared = normalizeAvatarImage(rawImageData) else {
+            showToast("Couldn't read that image", kind: .error)
+            return
+        }
+        #else
+        let prepared = (data: rawImageData, mimeType: "image/jpeg")
+        #endif
+
+        isUpdatingAvatar = true
+        defer { isUpdatingAvatar = false }
+
+        do {
+            let updatedUser = try await backendClient.uploadAvatar(
+                baseUrl: serverConfig.backendUrl,
+                token: serverConfig.bearerToken,
+                mimeType: prepared.mimeType,
+                imageData: prepared.data
+            )
+            saveCurrentUser(updatedUser)
+            saveAvatarCache(prepared.data, version: updatedUser.avatarUpdatedAt, for: updatedUser.id)
+            showToast("Profile picture updated")
+        } catch BackendClientError.unauthorized {
+            handleSessionExpired()
+        } catch {
+            showToast("Couldn't update photo: \(error.localizedDescription)", kind: .error)
+        }
+    }
+
+    public func removeAvatar() async {
+        guard isAuthenticated, isServerOnline else {
+            showToast("Server's offline — connect to remove your photo", kind: .info)
+            return
+        }
+        isUpdatingAvatar = true
+        defer { isUpdatingAvatar = false }
+        do {
+            let updatedUser = try await backendClient.deleteAvatar(
+                baseUrl: serverConfig.backendUrl,
+                token: serverConfig.bearerToken
+            )
+            saveCurrentUser(updatedUser)
+            saveAvatarCache(nil, version: nil, for: updatedUser.id)
+            showToast("Profile picture removed")
+        } catch BackendClientError.unauthorized {
+            handleSessionExpired()
+        } catch {
+            showToast("Couldn't remove photo: \(error.localizedDescription)", kind: .error)
+        }
+    }
+
+    /// Loads the persisted destination choice (`nil` = user/server default).
     private func loadDestination() {
-        selectedDestinationId = UserDefaults.standard.string(forKey: DefaultsKey.destination)
+        selectedDestinationId = UserDefaults.standard.string(forKey: userScopedKey(DefaultsKey.destination))
     }
     
-    /// Persists the destination choice. Pass `nil` to use the server default.
+    /// Persists the destination choice. Pass `nil` to use the server/user default.
     public func setDestination(_ id: String?) {
         selectedDestinationId = id
+        let key = userScopedKey(DefaultsKey.destination)
         if let id {
-            UserDefaults.standard.set(id, forKey: DefaultsKey.destination)
+            UserDefaults.standard.set(id, forKey: key)
         } else {
-            UserDefaults.standard.removeObject(forKey: DefaultsKey.destination)
+            UserDefaults.standard.removeObject(forKey: key)
         }
     }
     
@@ -271,8 +495,8 @@ public final class AppState: ObservableObject {
     }
 
     private func loadNotificationJobHistory() {
-        notifiedJobIds = Set(UserDefaults.standard.stringArray(forKey: DefaultsKey.notifiedJobIds) ?? [])
-        trackedActiveJobIds = Set(UserDefaults.standard.stringArray(forKey: DefaultsKey.trackedActiveJobIds) ?? [])
+        notifiedJobIds = Set(UserDefaults.standard.stringArray(forKey: userScopedKey(DefaultsKey.notifiedJobIds)) ?? [])
+        trackedActiveJobIds = Set(UserDefaults.standard.stringArray(forKey: userScopedKey(DefaultsKey.trackedActiveJobIds)) ?? [])
     }
 
     private func saveNotifiedJobIds() {
@@ -280,7 +504,7 @@ public final class AppState: ObservableObject {
         if bounded.count != notifiedJobIds.count {
             notifiedJobIds = Set(bounded)
         }
-        UserDefaults.standard.set(bounded, forKey: DefaultsKey.notifiedJobIds)
+        UserDefaults.standard.set(bounded, forKey: userScopedKey(DefaultsKey.notifiedJobIds))
     }
 
     private func saveTrackedActiveJobIds() {
@@ -288,7 +512,7 @@ public final class AppState: ObservableObject {
         if bounded.count != trackedActiveJobIds.count {
             trackedActiveJobIds = Set(bounded)
         }
-        UserDefaults.standard.set(bounded, forKey: DefaultsKey.trackedActiveJobIds)
+        UserDefaults.standard.set(bounded, forKey: userScopedKey(DefaultsKey.trackedActiveJobIds))
     }
 
     private func trackSubmittedJob(id: String) {
@@ -310,7 +534,7 @@ public final class AppState: ObservableObject {
     }
 
     private func loadDismissedJobIds() {
-        let saved = UserDefaults.standard.stringArray(forKey: DefaultsKey.dismissedJobIds) ?? []
+        let saved = UserDefaults.standard.stringArray(forKey: userScopedKey(DefaultsKey.dismissedJobIds)) ?? []
         dismissedJobIds = Set(saved)
     }
 
@@ -320,7 +544,7 @@ public final class AppState: ObservableObject {
         if bounded.count != dismissedJobIds.count {
             dismissedJobIds = Set(bounded)
         }
-        UserDefaults.standard.set(bounded, forKey: DefaultsKey.dismissedJobIds)
+        UserDefaults.standard.set(bounded, forKey: userScopedKey(DefaultsKey.dismissedJobIds))
     }
 
     /// Checks current iOS notification authorization status and optionally prompts once
@@ -443,8 +667,9 @@ public final class AppState: ObservableObject {
             #endif
             Task {
                 await self.syncNotificationAuthorization(
-                    requestIfNotDetermined: self.notifyOnCompletion && self.hasCompletedOnboarding
+                    requestIfNotDetermined: self.notifyOnCompletion && self.isAuthenticated
                 )
+                guard self.isAuthenticated else { return }
                 if self.hasConfiguredServer && !self.isServerOnline && !self.isCheckingServer {
                     await self.silentReconnectCheck()
                 } else if self.isServerOnline {
@@ -453,7 +678,7 @@ public final class AppState: ObservableObject {
             }
         case .background:
             isAppInBackground = true
-            if notifyOnCompletion && (activeJobsCount > 0 || isSubmitting || !trackedActiveJobIds.isEmpty) {
+            if isAuthenticated && notifyOnCompletion && (activeJobsCount > 0 || isSubmitting || !trackedActiveJobIds.isEmpty) {
                 #if os(iOS)
                 scheduleBackgroundRefresh()
                 startBackgroundPollLoop()
@@ -467,14 +692,14 @@ public final class AppState: ObservableObject {
     }
 
     public func performBackgroundRefreshCheck() async -> Bool {
-        guard hasConfiguredServer else { return true }
+        guard isAuthenticated, hasConfiguredServer else { return true }
         if !isServerOnline {
             await silentReconnectCheck()
         } else {
             await refreshJobsFromBackend()
         }
         #if os(iOS)
-        if notifyOnCompletion && (activeJobsCount > 0 || !trackedActiveJobIds.isEmpty) {
+        if isAuthenticated && notifyOnCompletion && (activeJobsCount > 0 || !trackedActiveJobIds.isEmpty) {
             scheduleBackgroundRefresh()
         }
         #endif
@@ -483,18 +708,24 @@ public final class AppState: ObservableObject {
     
     /// Fetches the server's destinations so Settings/imports can offer them.
     public func loadDestinations() async {
-        guard isServerOnline, !serverConfig.bearerToken.isEmpty else { return }
+        guard isAuthenticated, isServerOnline, !serverConfig.bearerToken.isEmpty else { return }
         do {
             let response = try await backendClient.fetchDestinations(
                 baseUrl: serverConfig.backendUrl,
                 token: serverConfig.bearerToken
             )
+            self.serverCanSelectDestination = response.canSelectDestination
             self.destinations = response.destinations
-            // Drop a stale persisted choice that the server no longer knows.
-            if let current = selectedDestinationId,
+            if !self.canSelectDestination {
+                if selectedDestinationId != nil {
+                    setDestination(nil)
+                }
+            } else if let current = selectedDestinationId,
                !response.destinations.contains(where: { $0.id == current }) {
                 setDestination(nil)
             }
+        } catch BackendClientError.unauthorized {
+            handleSessionExpired()
         } catch {
             print("[AppState] Error fetching destinations: \(error.localizedDescription)")
         }
@@ -508,12 +739,11 @@ public final class AppState: ObservableObject {
                 let seconds = (self?.activeJobsCount ?? 0) > 0 ? 1 : 3
                 try? await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
                 guard let self else { return }
-                if self.isAppInBackground { continue }
+                if self.isAppInBackground || !self.isAuthenticated { continue }
                 if self.isServerOnline {
                     offlineTick = 0
                     await self.refreshJobsFromBackend()
-                } else if self.hasCompletedOnboarding,
-                          !self.serverConfig.backendUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                } else if !self.serverConfig.backendUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                           !self.isCheckingServer {
                     // Retry silently every ~6 seconds so returning from offline / Tailscale reconnects automatically.
                     offlineTick += 1
@@ -527,9 +757,16 @@ public final class AppState: ObservableObject {
     }
 
     private func silentReconnectCheck() async {
-        guard !serverConfig.backendUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard isAuthenticated, !serverConfig.backendUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         do {
             let health = try await backendClient.checkHealth(baseUrl: serverConfig.backendUrl)
+            let me = try await backendClient.fetchCurrentUser(
+                baseUrl: serverConfig.backendUrl,
+                token: serverConfig.bearerToken
+            )
+            if let verifiedUser = me.user {
+                saveCurrentUser(verifiedUser)
+            }
             self.isServerOnline = true
             self.serverConfig.isConnected = true
             self.serverConfig.lastChecked = Date()
@@ -538,6 +775,9 @@ public final class AppState: ObservableObject {
             self.serverStatusMessage = "Online (v\(health.version), \(amdlStatus))"
             await self.loadDestinations()
             await self.refreshJobsFromBackend()
+            await self.syncUserAvatarIfNeeded()
+        } catch BackendClientError.unauthorized {
+            handleSessionExpired()
         } catch {
             // Stay silent during background reconnect attempts.
         }
@@ -583,11 +823,13 @@ public final class AppState: ObservableObject {
                 token: serverConfig.bearerToken,
                 appleMusicUrl: appleMusicUrl,
                 name: name,
-                destinationId: selectedDestinationId
+                destinationId: effectiveSubmissionDestinationId
             )
             trackSubmittedJob(id: created.id)
             await refreshJobsFromBackend()
             showToast(toastMessage)
+        } catch BackendClientError.unauthorized {
+            handleSessionExpired()
         } catch {
             showToast("Couldn't submit: \(error.localizedDescription)", kind: .error)
         }
@@ -656,7 +898,7 @@ public final class AppState: ObservableObject {
                         token: serverConfig.bearerToken,
                         appleMusicUrl: item.appleMusicUrl,
                         name: "\(item.artistName) — \(item.title)",
-                        destinationId: selectedDestinationId
+                        destinationId: effectiveSubmissionDestinationId
                     )
                     self.trackSubmittedJob(id: created.id)
                     queuedCount += 1
@@ -710,7 +952,7 @@ public final class AppState: ObservableObject {
                         token: serverConfig.bearerToken,
                         appleMusicUrl: parsed.originalURL.absoluteString,
                         name: itemName,
-                        destinationId: selectedDestinationId
+                        destinationId: effectiveSubmissionDestinationId
                     )
                     self.trackSubmittedJob(id: created.id)
                     await self.refreshJobsFromBackend()
@@ -735,6 +977,11 @@ public final class AppState: ObservableObject {
         
         switch deepLink {
         case .importURL(let appleMusicUrl):
+            guard isAuthenticated else {
+                pendingImportURL = appleMusicUrl
+                showToast("Sign in to download this link", kind: .info)
+                return
+            }
             Task { @MainActor in
                 if !self.isServerOnline && !self.serverConfig.backendUrl.isEmpty && !self.serverConfig.bearerToken.isEmpty {
                     _ = await self.checkServerConnection()
@@ -747,21 +994,30 @@ public final class AppState: ObservableObject {
                 }
             }
         case .search(let term):
-            // Queue the request even during onboarding. `SearchView` consumes
-            // it exactly once; if onboarding isn't done yet the app calls
-            // `executePendingSearchIfNeeded()` after it completes.
+            // Queue the request even before login. `SearchView` consumes
+            // it exactly once; after login completes we switch to Download.
             pendingSearchRequest = PendingSearchRequest(term: term)
-            if hasCompletedOnboarding {
+            if isAuthenticated {
                 selectedTab = .search
             }
         }
     }
 
-    /// Navigate to the search tab for a request received during onboarding.
-    /// The request itself stays queued until `SearchView` consumes it.
+    /// Navigate to the search tab or submit a queued import after sign-in/onboarding.
     public func executePendingSearchIfNeeded() {
-        guard hasCompletedOnboarding, pendingSearchRequest != nil else { return }
-        selectedTab = .search
+        guard isAuthenticated else { return }
+        if pendingSearchRequest != nil {
+            selectedTab = .search
+        }
+        if let importUrl = pendingImportURL {
+            pendingImportURL = nil
+            if let parsed = try? AppleMusicURL.parse(importUrl), parsed.effectiveResourceType == .artist {
+                submitUrlImport(url: importUrl)
+            } else {
+                selectedTab = .queue
+                submitUrlImport(url: importUrl)
+            }
+        }
     }
     
     /// Immediate search (submit, filter change, explicit action).
@@ -886,7 +1142,7 @@ public final class AppState: ObservableObject {
                     token: serverConfig.bearerToken,
                     appleMusicUrl: job.url,
                     name: job.name,
-                    destinationId: selectedDestinationId
+                    destinationId: effectiveSubmissionDestinationId
                 )
                 self.trackSubmittedJob(id: created.id)
                 await self.refreshJobsFromBackend()
@@ -932,13 +1188,135 @@ public final class AppState: ObservableObject {
         }
     }
     
+    @discardableResult
+    public func signIn(backendUrl: String, username: String, password: String) async -> Bool {
+        let trimmedUrl = backendUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedUrl.isEmpty else {
+            authErrorMessage = "Enter your server URL."
+            return false
+        }
+        guard !trimmedUser.isEmpty, !password.isEmpty else {
+            authErrorMessage = "Enter both your username and password."
+            return false
+        }
+
+        isSigningIn = true
+        authErrorMessage = nil
+        serverConfig.backendUrl = trimmedUrl
+        authUsername = trimmedUser.lowercased()
+        UserDefaults.standard.set(authUsername, forKey: DefaultsKey.lastUsername)
+        persistConfig()
+
+        defer { isSigningIn = false }
+
+        do {
+            let health = try await backendClient.checkHealth(baseUrl: trimmedUrl)
+            let amdlStatus = health.services?.amdl?.available == true ? "amdl ready" : "amdl unavailable"
+            self.isServerOnline = true
+            self.serverConfig.isConnected = true
+            self.serverConfig.lastChecked = Date()
+            self.serverStatusMessage = "Online (v\(health.version), \(amdlStatus))"
+
+            let login = try await backendClient.login(
+                baseUrl: trimmedUrl,
+                username: trimmedUser,
+                password: password
+            )
+
+            self.serverConfig.bearerToken = login.token
+            self.keychain.save(login.token)
+            self.saveCurrentUser(login.user)
+
+            // Reset any in-memory state from a prior account and load this user's stores.
+            self.jobs = []
+            self.previousJobStates = [:]
+            self.destinations = []
+            self.submittingTrackIds = []
+            self.isSubmitting = false
+            self.consecutivePollFailures = 0
+
+            self.loadDestination()
+            self.loadNotificationJobHistory()
+            self.loadDismissedJobIds()
+            self.loadCachedAvatarForCurrentUser()
+
+            UserDefaults.standard.set(true, forKey: DefaultsKey.onboardingComplete)
+            self.hasCompletedOnboarding = true
+            self.selectedTab = .search
+            self.persistConfig()
+
+            await self.loadDestinations()
+            await self.refreshJobsFromBackend()
+            await self.syncUserAvatarIfNeeded()
+            await self.syncNotificationAuthorization(requestIfNotDetermined: self.notifyOnCompletion)
+            self.executePendingSearchIfNeeded()
+            return true
+        } catch BackendClientError.httpError(_, let message) {
+            self.authErrorMessage = message
+            return false
+        } catch {
+            self.isServerOnline = false
+            self.serverConfig.isConnected = false
+            self.authErrorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    public func signOut(reasonMessage: String? = nil) {
+        let tokenToRevoke = serverConfig.bearerToken
+        let baseUrl = serverConfig.backendUrl
+
+        #if os(iOS)
+        endBackgroundPollTask()
+        #endif
+
+        keychain.delete()
+        serverConfig.bearerToken = ""
+        clearCurrentUser()
+
+        jobs = []
+        previousJobStates = [:]
+        destinations = []
+        selectedDestinationId = nil
+        dismissedJobIds = []
+        notifiedJobIds = []
+        trackedActiveJobIds = []
+        submittingTrackIds = []
+        isSubmitting = false
+        authErrorMessage = reasonMessage
+        persistConfig()
+
+        if !tokenToRevoke.isEmpty && !baseUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Task {
+                try? await backendClient.logout(baseUrl: baseUrl, token: tokenToRevoke)
+            }
+        }
+    }
+
+    private func handleSessionExpired() {
+        guard isAuthenticated else { return }
+        signOut(reasonMessage: "Session expired. Please sign in again.")
+    }
+
+    public func changePassword(currentPassword: String, newPassword: String) async throws {
+        guard isAuthenticated else {
+            throw BackendClientError.unauthorized
+        }
+        try await backendClient.changePassword(
+            baseUrl: serverConfig.backendUrl,
+            token: serverConfig.bearerToken,
+            currentPassword: currentPassword,
+            newPassword: newPassword
+        )
+        showToast("Password updated")
+    }
+
     public func testServerConnection() {
         Task { await self.checkServerConnection() }
     }
     
-    /// Checks backend health, updates published status, and persists the config
-    /// so anything the user typed is retained. Returns whether the server is
-    /// reachable. Runs on the MainActor (inherited).
+    /// Checks backend health, verifies the active session, and refreshes destinations/jobs.
     @discardableResult
     public func checkServerConnection() async -> Bool {
         isCheckingServer = true
@@ -956,9 +1334,23 @@ public final class AppState: ObservableObject {
             self.serverConfig.lastChecked = Date()
             let amdlStatus = health.services?.amdl?.available == true ? "amdl ready" : "amdl unavailable"
             self.serverStatusMessage = "Online (v\(health.version), \(amdlStatus))"
-            await self.loadDestinations()
-            await self.refreshJobsFromBackend()
+
+            if isAuthenticated {
+                let me = try await backendClient.fetchCurrentUser(
+                    baseUrl: serverConfig.backendUrl,
+                    token: serverConfig.bearerToken
+                )
+                if let verifiedUser = me.user {
+                    saveCurrentUser(verifiedUser)
+                }
+                await self.loadDestinations()
+                await self.refreshJobsFromBackend()
+                await self.syncUserAvatarIfNeeded()
+            }
             return true
+        } catch BackendClientError.unauthorized {
+            handleSessionExpired()
+            return false
         } catch {
             self.isServerOnline = false
             self.serverConfig.isConnected = false
@@ -1014,7 +1406,7 @@ public final class AppState: ObservableObject {
     }
 
     public func refreshJobsFromBackend() async {
-        guard isServerOnline, !serverConfig.bearerToken.isEmpty else { return }
+        guard isAuthenticated, isServerOnline, !serverConfig.bearerToken.isEmpty else { return }
         if jobs.isEmpty { isLoadingJobs = true }
         defer { isLoadingJobs = false }
         do {
@@ -1081,6 +1473,8 @@ public final class AppState: ObservableObject {
             }
             if trackedChanged { self.saveTrackedActiveJobIds() }
             if notifiedChanged { self.saveNotifiedJobIds() }
+        } catch BackendClientError.unauthorized {
+            handleSessionExpired()
         } catch {
             consecutivePollFailures += 1
             if consecutivePollFailures >= 2 {
@@ -1121,7 +1515,7 @@ public final class AppState: ObservableObject {
     
     /// Fetches a job's captured amdl output from `GET /logs?jobId=`.
     public func fetchJobLogs(jobId: String, limit: Int = 500) async -> [BackendLogEntry] {
-        guard isServerOnline, !serverConfig.bearerToken.isEmpty else { return [] }
+        guard isAuthenticated, isServerOnline, !serverConfig.bearerToken.isEmpty else { return [] }
         do {
             let response = try await backendClient.fetchLogs(
                 baseUrl: serverConfig.backendUrl,
@@ -1130,6 +1524,9 @@ public final class AppState: ObservableObject {
                 limit: limit
             )
             return response.logs
+        } catch BackendClientError.unauthorized {
+            handleSessionExpired()
+            return []
         } catch {
             print("[AppState] Error fetching logs: \(error.localizedDescription)")
             return []
@@ -1155,18 +1552,16 @@ public final class AppState: ObservableObject {
         if let data = UserDefaults.standard.data(forKey: DefaultsKey.serverConfig),
            let config = try? JSONDecoder().decode(ServerConfig.self, from: data) {
             var loaded = config
-            if let token = keychain.load() {
+            if currentUser != nil, let token = keychain.load() {
                 loaded.bearerToken = token
+            } else {
+                loaded.bearerToken = ""
             }
             self.serverConfig = loaded
-        } else if let token = keychain.load() {
+        } else if currentUser != nil, let token = keychain.load() {
             self.serverConfig.bearerToken = token
         }
-        // Migrate existing configured users straight past onboarding, and honor
-        // an explicit completion flag otherwise.
-        hasCompletedOnboarding =
-            UserDefaults.standard.bool(forKey: DefaultsKey.onboardingComplete)
-            || (!serverConfig.backendUrl.isEmpty && !serverConfig.bearerToken.isEmpty)
+        hasCompletedOnboarding = isAuthenticated
     }
     
     /// Persists the current config: token to the keychain, the rest to

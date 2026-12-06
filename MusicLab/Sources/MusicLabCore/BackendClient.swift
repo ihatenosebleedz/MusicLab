@@ -96,7 +96,7 @@ public actor BackendClient {
         }
         
         guard http.statusCode == 200 else {
-            let msg = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
+            let msg = extractServerErrorMessage(from: data) ?? String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
             throw BackendClientError.httpError(statusCode: http.statusCode, message: msg)
         }
         
@@ -128,7 +128,7 @@ public actor BackendClient {
         }
         
         guard http.statusCode == 200 else {
-            let msg = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
+            let msg = extractServerErrorMessage(from: data) ?? String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
             throw BackendClientError.httpError(statusCode: http.statusCode, message: msg)
         }
         
@@ -164,7 +164,7 @@ public actor BackendClient {
         }
         
         guard http.statusCode == 201 else {
-            let msg = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
+            let msg = extractServerErrorMessage(from: data) ?? String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
             throw BackendClientError.httpError(statusCode: http.statusCode, message: msg)
         }
         
@@ -196,7 +196,7 @@ public actor BackendClient {
         }
         
         guard http.statusCode == 200 else {
-            let msg = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
+            let msg = extractServerErrorMessage(from: data) ?? String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
             throw BackendClientError.httpError(statusCode: http.statusCode, message: msg)
         }
         
@@ -240,7 +240,7 @@ public actor BackendClient {
         }
         if http.statusCode == 401 { throw BackendClientError.unauthorized }
         guard http.statusCode == 200 else {
-            let msg = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
+            let msg = extractServerErrorMessage(from: data) ?? String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
             throw BackendClientError.httpError(statusCode: http.statusCode, message: msg)
         }
         do {
@@ -278,7 +278,7 @@ public actor BackendClient {
         }
         if http.statusCode == 401 { throw BackendClientError.unauthorized }
         guard http.statusCode == 200 else {
-            let msg = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
+            let msg = extractServerErrorMessage(from: data) ?? String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
             throw BackendClientError.httpError(statusCode: http.statusCode, message: msg)
         }
         do {
@@ -412,6 +412,118 @@ public actor BackendClient {
         return try decode(MonitorCheckStatus.self, from: data)
     }
 
+    // MARK: - Auth API
+
+    public func login(baseUrl: String, username: String, password: String) async throws -> LoginResponse {
+        let cleanBase = normalizedBase(baseUrl)
+        guard !cleanBase.isEmpty, let url = URL(string: "\(cleanBase)/auth/login") else {
+            throw BackendClientError.invalidURL
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(LoginRequest(username: username, password: password))
+        request.timeoutInterval = 10.0
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else {
+            throw BackendClientError.networkError("Non-HTTP response")
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let msg = extractServerErrorMessage(from: data) ?? "HTTP \(http.statusCode)"
+            if http.statusCode == 401 {
+                throw BackendClientError.httpError(statusCode: 401, message: msg)
+            }
+            throw BackendClientError.httpError(statusCode: http.statusCode, message: msg)
+        }
+        return try decode(LoginResponse.self, from: data)
+    }
+
+    public func fetchCurrentUser(baseUrl: String, token: String) async throws -> AuthMeResponse {
+        let cleanBase = normalizedBase(baseUrl)
+        guard !cleanBase.isEmpty, let url = URL(string: "\(cleanBase)/auth/me") else {
+            throw BackendClientError.invalidURL
+        }
+        let (data, response) = try await session.data(for: authorizedRequest(url: url, token: token))
+        try checkResponse(response, data: data)
+        return try decode(AuthMeResponse.self, from: data)
+    }
+
+    public func logout(baseUrl: String, token: String) async throws {
+        let cleanBase = normalizedBase(baseUrl)
+        guard !cleanBase.isEmpty, let url = URL(string: "\(cleanBase)/auth/logout") else {
+            throw BackendClientError.invalidURL
+        }
+        let (data, response) = try await session.data(for: authorizedRequest(url: url, token: token, method: "POST", body: nil))
+        try checkResponse(response, data: data)
+    }
+
+    public func changePassword(
+        baseUrl: String,
+        token: String,
+        currentPassword: String,
+        newPassword: String
+    ) async throws {
+        let cleanBase = normalizedBase(baseUrl)
+        guard !cleanBase.isEmpty, let url = URL(string: "\(cleanBase)/auth/change-password") else {
+            throw BackendClientError.invalidURL
+        }
+        let body = try JSONEncoder().encode(ChangePasswordRequest(currentPassword: currentPassword, newPassword: newPassword))
+        let (data, response) = try await session.data(for: authorizedRequest(url: url, token: token, method: "POST", body: body))
+        try checkResponse(response, data: data)
+    }
+
+    public func uploadAvatar(
+        baseUrl: String,
+        token: String,
+        mimeType: String,
+        imageData: Data
+    ) async throws -> BackendUser {
+        let cleanBase = normalizedBase(baseUrl)
+        guard !cleanBase.isEmpty, let url = URL(string: "\(cleanBase)/auth/avatar") else {
+            throw BackendClientError.invalidURL
+        }
+        let body = try JSONEncoder().encode(
+            AvatarUploadRequest(mimeType: mimeType, dataBase64: imageData.base64EncodedString())
+        )
+        let (data, response) = try await session.data(for: authorizedRequest(url: url, token: token, method: "POST", body: body))
+        try checkResponse(response, data: data)
+        return try decode(AvatarResponse.self, from: data).user
+    }
+
+    public func deleteAvatar(baseUrl: String, token: String) async throws -> BackendUser {
+        let cleanBase = normalizedBase(baseUrl)
+        guard !cleanBase.isEmpty, let url = URL(string: "\(cleanBase)/auth/avatar") else {
+            throw BackendClientError.invalidURL
+        }
+        let (data, response) = try await session.data(for: authorizedRequest(url: url, token: token, method: "DELETE", body: nil))
+        try checkResponse(response, data: data)
+        return try decode(AvatarResponse.self, from: data).user
+    }
+
+    public func fetchAvatar(
+        baseUrl: String,
+        token: String,
+        userId: String? = nil
+    ) async throws -> Data? {
+        let cleanBase = normalizedBase(baseUrl)
+        let path = userId.map { "/auth/avatar/\($0)" } ?? "/auth/avatar"
+        guard !cleanBase.isEmpty, let url = URL(string: "\(cleanBase)\(path)") else {
+            throw BackendClientError.invalidURL
+        }
+        let (data, response) = try await session.data(for: authorizedRequest(url: url, token: token))
+        guard let http = response as? HTTPURLResponse else {
+            throw BackendClientError.networkError("Non-HTTP response")
+        }
+        if http.statusCode == 401 { throw BackendClientError.unauthorized }
+        if http.statusCode == 404 { return nil }
+        guard (200..<300).contains(http.statusCode) else {
+            let msg = extractServerErrorMessage(from: data) ?? "HTTP \(http.statusCode)"
+            throw BackendClientError.httpError(statusCode: http.statusCode, message: msg)
+        }
+        return data
+    }
+
     // MARK: - Private helpers
 
     private func monitorURL(_ baseUrl: String, path: String) throws -> URL {
@@ -422,13 +534,23 @@ public actor BackendClient {
         return url
     }
 
+    private func extractServerErrorMessage(from data: Data) -> String? {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let errorDict = obj["error"] as? [String: Any],
+              let message = errorDict["message"] as? String,
+              !message.isEmpty else {
+            return nil
+        }
+        return message
+    }
+
     private func checkResponse(_ response: URLResponse, data: Data) throws {
         guard let http = response as? HTTPURLResponse else {
             throw BackendClientError.networkError("Non-HTTP response")
         }
         if http.statusCode == 401 { throw BackendClientError.unauthorized }
         guard (200..<300).contains(http.statusCode) else {
-            let msg = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
+            let msg = extractServerErrorMessage(from: data) ?? String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
             throw BackendClientError.httpError(statusCode: http.statusCode, message: msg)
         }
     }

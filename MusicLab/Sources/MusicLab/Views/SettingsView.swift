@@ -1,16 +1,99 @@
 import SwiftUI
+import MusicLabCore
+#if os(iOS)
+import PhotosUI
+#if canImport(_PhotosUI_SwiftUI)
+import _PhotosUI_SwiftUI
+#endif
+#endif
 
 public struct SettingsView: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.accentOption) private var accentOption
     @Environment(\.openURL) private var openURL
-    @State private var isShowingToken: Bool = false
+    @State private var isShowingSignOutConfirm: Bool = false
+    @State private var isShowingChangePassword: Bool = false
+    #if os(iOS) && canImport(_PhotosUI_SwiftUI)
+    @State private var isShowingPhotoPicker: Bool = false
+    @State private var selectedPhotoItem: PhotosPickerItem? = nil
+    #endif
     
     public init() {}
+
+    private var defaultDestinationName: String? {
+        appState.destinations.first(where: { $0.isDefault })?.id
+            ?? appState.currentUser?.defaultDestinationId
+    }
     
     public var body: some View {
         NavigationStack {
             Form {
+                // Section: Account & Profile Picture
+                if let user = appState.currentUser {
+                    Section {
+                        HStack(spacing: Spacing.md) {
+                            avatarControl(for: user)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: Spacing.xs) {
+                                    Text(user.displayName)
+                                        .font(.headline)
+                                        .foregroundStyle(Theme.textPrimary)
+                                    if user.role == "admin" {
+                                        Text("Admin")
+                                            .font(.caption2.weight(.bold))
+                                            .foregroundStyle(accentOption.color)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .tintedGlass(accentOption.color.opacity(0.16), in: Capsule())
+                                    }
+                                }
+                                Text("@\(user.username)\(user.defaultDestinationId.map { " • Library: \($0)" } ?? "")")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.textSecondary)
+                            }
+                        }
+                        .padding(.vertical, Spacing.xs)
+
+                        #if os(iOS) && canImport(_PhotosUI_SwiftUI)
+                        Button {
+                            isShowingPhotoPicker = true
+                        } label: {
+                            Label(
+                                appState.userAvatarData == nil ? "Add Profile Picture" : "Change Profile Picture",
+                                systemImage: "photo.on.rectangle"
+                            )
+                        }
+                        .disabled(appState.isUpdatingAvatar)
+
+                        if appState.userAvatarData != nil {
+                            Button(role: .destructive) {
+                                Task { await appState.removeAvatar() }
+                            } label: {
+                                Label("Remove Profile Picture", systemImage: "trash")
+                            }
+                            .disabled(appState.isUpdatingAvatar)
+                        }
+                        #endif
+
+                        Button {
+                            isShowingChangePassword = true
+                        } label: {
+                            Label("Change Password", systemImage: "key")
+                        }
+
+                        Button(role: .destructive) {
+                            isShowingSignOutConfirm = true
+                        } label: {
+                            Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                        }
+                    } header: {
+                        Text("Account")
+                    } footer: {
+                        Text("Queue, downloads, and finished jobs are scoped to @\(user.username).")
+                    }
+                }
+
                 // Section: Backend Connection
                 Section {
                     VStack(alignment: .leading, spacing: Spacing.xs) {
@@ -18,7 +101,7 @@ public struct SettingsView: View {
                             .font(.caption)
                             .foregroundStyle(Theme.textSecondary)
                         
-                        TextField("http://your-backend-host:3000", text: $appState.serverConfig.backendUrl)
+                        TextField("http://your-backend-host:3001", text: $appState.serverConfig.backendUrl)
                             .textInputAutocapitalization(.never)
                             .disableAutocorrection(true)
                             .keyboardType(.URL)
@@ -29,45 +112,6 @@ public struct SettingsView: View {
                             .onChange(of: appState.serverConfig.backendUrl) { _, _ in
                                 appState.persistDraftConfig()
                             }
-                    }
-                    
-                    VStack(alignment: .leading, spacing: Spacing.xs) {
-                        HStack {
-                            Text("API Bearer Token")
-                                .font(.caption)
-                                .foregroundStyle(Theme.textSecondary)
-                            Spacer()
-                            Button {
-                                isShowingToken.toggle()
-                            } label: {
-                                Image(systemName: isShowingToken ? "eye.slash" : "eye")
-                                    .font(.caption)
-                                    .foregroundStyle(accentOption.color)
-                            }
-                            .accessibilityLabel(isShowingToken ? "Hide bearer token" : "Show bearer token")
-                        }
-                        
-                        if isShowingToken {
-                            TextField("Enter 32+ character bearer token", text: $appState.serverConfig.bearerToken)
-                                .textInputAutocapitalization(.never)
-                                .disableAutocorrection(true)
-                                .submitLabel(.go)
-                                .onSubmit {
-                                    appState.testServerConnection()
-                                }
-                                .onChange(of: appState.serverConfig.bearerToken) { _, _ in
-                                    appState.persistDraftConfig()
-                                }
-                        } else {
-                            SecureField("Enter 32+ character bearer token", text: $appState.serverConfig.bearerToken)
-                                .submitLabel(.go)
-                                .onSubmit {
-                                    appState.testServerConnection()
-                                }
-                                .onChange(of: appState.serverConfig.bearerToken) { _, _ in
-                                    appState.persistDraftConfig()
-                                }
-                        }
                     }
                     
                     // Connection Status & Test Button
@@ -116,28 +160,45 @@ public struct SettingsView: View {
                 
                 // Section: Download Destination
                 Section {
-                    if appState.destinations.isEmpty {
-                        Text(appState.isServerOnline
-                             ? "No destinations are configured on the server."
-                             : "Connect to the backend to load destinations.")
-                            .font(.footnote)
-                            .foregroundStyle(Theme.textSecondary)
+                    if appState.canSelectDestination {
+                        if appState.destinations.isEmpty {
+                            Text(appState.isServerOnline
+                                 ? "No destinations are configured on the server."
+                                 : "Connect to the backend to load destinations.")
+                                .font(.footnote)
+                                .foregroundStyle(Theme.textSecondary)
+                        } else {
+                            Picker("Save downloads to", selection: Binding(
+                                get: { appState.selectedDestinationId },
+                                set: { appState.setDestination($0) }
+                            )) {
+                                let defaultLabel = defaultDestinationName.map { "Default (\($0))" } ?? "Server Default"
+                                Text(defaultLabel).tag(String?.none)
+                                ForEach(appState.destinations) { destination in
+                                    Text(destination.isDefault ? "\(destination.id) (Default)" : destination.id)
+                                        .tag(String?.some(destination.id))
+                                }
+                            }
+                        }
                     } else {
-                        Picker("Save downloads to", selection: Binding(
-                            get: { appState.selectedDestinationId },
-                            set: { appState.setDestination($0) }
-                        )) {
-                            Text("Server Default").tag(String?.none)
-                            ForEach(appState.destinations) { destination in
-                                Text(destination.isDefault ? "\(destination.id) (Default)" : destination.id)
-                                    .tag(String?.some(destination.id))
+                        LabeledContent("Save Downloads To") {
+                            HStack(spacing: Spacing.xs) {
+                                Image(systemName: "lock.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(Theme.textTertiary)
+                                Text(defaultDestinationName ?? "Your Library")
+                                    .foregroundStyle(Theme.textSecondary)
                             }
                         }
                     }
                 } header: {
                     Text("Download Destination")
                 } footer: {
-                    Text("Which library on the server receives imports. \"Server Default\" uses the server's configured destination.")
+                    Text(
+                        appState.canSelectDestination
+                            ? "Admin: choose any library on the server to receive new downloads, or leave it on your default."
+                            : "Your downloads always save directly to your personal library."
+                    )
                 }
                 
                 // Section: Appearance (accent picker)
@@ -249,6 +310,169 @@ public struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            #if os(iOS) && canImport(_PhotosUI_SwiftUI)
+            .photosPicker(
+                isPresented: $isShowingPhotoPicker,
+                selection: $selectedPhotoItem,
+                matching: .images
+            )
+            .onChange(of: selectedPhotoItem) { _, newItem in
+                guard let newItem else { return }
+                Task {
+                    if let data = try? await newItem.loadTransferable(type: Data.self) {
+                        await appState.uploadAvatar(rawImageData: data)
+                    } else {
+                        appState.showToast("Couldn't load the selected photo", kind: .error)
+                    }
+                    selectedPhotoItem = nil
+                }
+            }
+            #endif
+            .alert("Sign Out?", isPresented: $isShowingSignOutConfirm) {
+                Button("Sign Out", role: .destructive) {
+                    appState.signOut()
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("You'll need to sign in again to submit or view your downloads.")
+            }
+            .sheet(isPresented: $isShowingChangePassword) {
+                ChangePasswordSheet()
+                    .environmentObject(appState)
+                    .environment(\.accentOption, accentOption)
+                    .tint(accentOption.color)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func avatarControl(for user: BackendUser) -> some View {
+        let baseAvatar = ZStack(alignment: .bottomTrailing) {
+            UserAvatarView(
+                displayName: user.displayName,
+                imageData: appState.userAvatarData,
+                size: 52
+            )
+
+            if appState.isUpdatingAvatar {
+                Circle()
+                    .fill(Color.black.opacity(0.45))
+                    .frame(width: 52, height: 52)
+                    .overlay(ProgressView().tint(.white))
+            } else {
+                Circle()
+                    .fill(Theme.cardBackground)
+                    .frame(width: 20, height: 20)
+                    .overlay(
+                        Image(systemName: "camera.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(accentOption.color)
+                    )
+                    .overlay(Circle().strokeBorder(Theme.cardBorder, lineWidth: 0.5))
+            }
+        }
+
+        #if os(iOS) && canImport(_PhotosUI_SwiftUI)
+        Menu {
+            Button {
+                isShowingPhotoPicker = true
+            } label: {
+                Label("Choose Photo", systemImage: "photo.on.rectangle")
+            }
+            if appState.userAvatarData != nil {
+                Button(role: .destructive) {
+                    Task { await appState.removeAvatar() }
+                } label: {
+                    Label("Remove Photo", systemImage: "trash")
+                }
+            }
+        } label: {
+            baseAvatar
+        }
+        .accessibilityLabel("Profile picture options")
+        #else
+        baseAvatar
+        #endif
+    }
+}
+
+private struct ChangePasswordSheet: View {
+    @EnvironmentObject private var appState: AppState
+    @Environment(\.dismiss) private var dismiss
+    @State private var currentPassword: String = ""
+    @State private var newPassword: String = ""
+    @State private var confirmPassword: String = ""
+    @State private var isSaving: Bool = false
+    @State private var errorMessage: String? = nil
+
+    private var canSubmit: Bool {
+        !isSaving
+            && !currentPassword.isEmpty
+            && newPassword.count >= 4
+            && newPassword == confirmPassword
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    SecureField("Current Password", text: $currentPassword)
+                        .textContentType(.password)
+                    SecureField("New Password (4+ characters)", text: $newPassword)
+                        .textContentType(.newPassword)
+                    SecureField("Confirm New Password", text: $confirmPassword)
+                        .textContentType(.newPassword)
+                } footer: {
+                    if !confirmPassword.isEmpty && newPassword != confirmPassword {
+                        Text("New passwords do not match.")
+                            .foregroundStyle(Theme.error)
+                    } else if !newPassword.isEmpty && newPassword.count < 4 {
+                        Text("Password must be at least 4 characters.")
+                            .foregroundStyle(Theme.warning)
+                    }
+                }
+
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage)
+                            .font(.footnote)
+                            .foregroundStyle(Theme.error)
+                    }
+                }
+            }
+            .navigationTitle("Change Password")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(isSaving ? "Saving…" : "Save") {
+                        submit()
+                    }
+                    .disabled(!canSubmit)
+                }
+            }
+        }
+    }
+
+    private func submit() {
+        guard canSubmit else { return }
+        isSaving = true
+        errorMessage = nil
+        Task {
+            do {
+                try await appState.changePassword(
+                    currentPassword: currentPassword,
+                    newPassword: newPassword
+                )
+                dismiss()
+            } catch BackendClientError.httpError(_, let message) {
+                errorMessage = message
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            isSaving = false
         }
     }
 }

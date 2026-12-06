@@ -116,10 +116,16 @@ public struct BackendDestination: Codable, Sendable, Hashable, Identifiable {
 public struct DestinationsResponse: Codable, Sendable {
     public let destinations: [BackendDestination]
     public let defaultId: String?
+    public let canSelectDestination: Bool?
 
-    public init(destinations: [BackendDestination], defaultId: String? = nil) {
+    public init(
+        destinations: [BackendDestination],
+        defaultId: String? = nil,
+        canSelectDestination: Bool? = nil
+    ) {
         self.destinations = destinations
         self.defaultId = defaultId
+        self.canSelectDestination = canSelectDestination
     }
 }
 
@@ -158,4 +164,80 @@ public struct LogsResponse: Codable, Sendable {
     public let logs: [BackendLogEntry]
     public let page: LogsPage
     public let available: LogsAvailable
+}
+
+// MARK: - User Authentication (/auth)
+
+public struct BackendUser: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let username: String
+    public let displayName: String
+    public let defaultDestinationId: String?
+    public let role: String?
+    public let avatarUpdatedAt: String?
+
+    public init(
+        id: String,
+        username: String,
+        displayName: String,
+        defaultDestinationId: String? = nil,
+        role: String? = nil,
+        avatarUpdatedAt: String? = nil
+    ) {
+        self.id = id
+        self.username = username
+        self.displayName = displayName
+        self.defaultDestinationId = defaultDestinationId
+        self.role = role
+        self.avatarUpdatedAt = avatarUpdatedAt
+    }
+}
+
+public struct LoginRequest: Codable, Sendable {
+    public let username: String
+    public let password: String
+
+    public init(username: String, password: String) {
+        self.username = username
+        self.password = password
+    }
+}
+
+public struct LoginResponse: Codable, Sendable {
+    public let token: String
+    public let expiresAt: String?
+    public let user: BackendUser
+}
+
+public struct AuthMeResponse: Codable, Sendable {
+    public let authType: String?
+    public let user: BackendUser?
+}
+
+public struct ChangePasswordRequest: Codable, Sendable {
+    public let currentPassword: String
+    public let newPassword: String
+
+    public init(currentPassword: String, newPassword: String) {
+        self.currentPassword = currentPassword
+        self.newPassword = newPassword
+    }
+}
+
+public struct OkResponse: Codable, Sendable {
+    public let ok: Bool
+}
+
+public struct AvatarUploadRequest: Codable, Sendable {
+    public let mimeType: String
+    public let dataBase64: String
+
+    public init(mimeType: String, dataBase64: String) {
+        self.mimeType = mimeType
+        self.dataBase64 = dataBase64
+    }
+}
+
+public struct AvatarResponse: Codable, Sendable {
+    public let user: BackendUser
 }

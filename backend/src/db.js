@@ -89,6 +89,49 @@ if (!columnExists('jobs', 'eta_seconds')) {
 if (!columnExists('jobs', 'speed_text')) {
   db.exec('ALTER TABLE jobs ADD COLUMN speed_text TEXT');
 }
+if (!columnExists('jobs', 'owner_user_id')) {
+  db.exec('ALTER TABLE jobs ADD COLUMN owner_user_id TEXT');
+}
+db.exec('CREATE INDEX IF NOT EXISTS idx_jobs_owner ON jobs(owner_user_id, created_at DESC);');
+
+// ── Auth tables (users & sessions) ───────────────────────────────────────────
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS users (
+    id                     TEXT PRIMARY KEY,
+    username               TEXT NOT NULL UNIQUE,
+    display_name           TEXT NOT NULL,
+    password_hash          TEXT NOT NULL,
+    default_destination_id TEXT,
+    role                   TEXT NOT NULL DEFAULT 'user',
+    avatar_data            BLOB,
+    avatar_mime            TEXT,
+    avatar_updated_at      TEXT,
+    created_at             TEXT NOT NULL,
+    updated_at             TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS sessions (
+    token_hash   TEXT PRIMARY KEY,
+    user_id      TEXT NOT NULL,
+    created_at   TEXT NOT NULL,
+    last_used_at TEXT NOT NULL,
+    expires_at   TEXT NOT NULL,
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+`);
+
+if (!columnExists('users', 'avatar_data')) {
+  db.exec('ALTER TABLE users ADD COLUMN avatar_data BLOB');
+}
+if (!columnExists('users', 'avatar_mime')) {
+  db.exec('ALTER TABLE users ADD COLUMN avatar_mime TEXT');
+}
+if (!columnExists('users', 'avatar_updated_at')) {
+  db.exec('ALTER TABLE users ADD COLUMN avatar_updated_at TEXT');
+}
 
 // ── Monitor tables ────────────────────────────────────────────────────────────
 
@@ -200,8 +243,8 @@ if (!tableExists('monitor_check_log')) {
 const stmts = {
   insertJob: db.prepare(`
     INSERT INTO jobs (id, type, url, name, state, stage, progress_hint,
-                      destination_id, destination_path, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                      destination_id, destination_path, owner_user_id, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `),
 
   updateJob: db.prepare(`
@@ -231,6 +274,7 @@ const stmts = {
   getJobByUrl: db.prepare(`
     SELECT * FROM jobs
     WHERE url = ?
+      AND (? IS NULL OR owner_user_id = ?)
       AND state IN ('queued', 'resolving', 'downloading', 'processing',
                     'waiting_for_navidrome', 'verifying')
     LIMIT 1
@@ -240,6 +284,7 @@ const stmts = {
     SELECT j.*, COUNT(t.id) AS added_tracks_count
     FROM jobs j
     LEFT JOIN job_tracks t ON t.job_id = j.id
+    WHERE (? IS NULL OR j.owner_user_id = ?)
     GROUP BY j.id
     ORDER BY j.created_at DESC
     LIMIT ?
@@ -249,7 +294,8 @@ const stmts = {
     SELECT j.*, COUNT(t.id) AS added_tracks_count
     FROM jobs j
     LEFT JOIN job_tracks t ON t.job_id = j.id
-    WHERE j.state IN ('queued','resolving','downloading','processing','waiting_for_navidrome','verifying')
+    WHERE (? IS NULL OR j.owner_user_id = ?)
+      AND j.state IN ('queued','resolving','downloading','processing','waiting_for_navidrome','verifying')
     GROUP BY j.id
     ORDER BY j.created_at DESC
     LIMIT ?
@@ -259,7 +305,8 @@ const stmts = {
     SELECT j.*, COUNT(t.id) AS added_tracks_count
     FROM jobs j
     LEFT JOIN job_tracks t ON t.job_id = j.id
-    WHERE j.state = 'completed'
+    WHERE (? IS NULL OR j.owner_user_id = ?)
+      AND j.state = 'completed'
     GROUP BY j.id
     ORDER BY j.created_at DESC
     LIMIT ?
@@ -269,7 +316,8 @@ const stmts = {
     SELECT j.*, COUNT(t.id) AS added_tracks_count
     FROM jobs j
     LEFT JOIN job_tracks t ON t.job_id = j.id
-    WHERE j.state IN ('failed','cancelled')
+    WHERE (? IS NULL OR j.owner_user_id = ?)
+      AND j.state IN ('failed','cancelled')
     GROUP BY j.id
     ORDER BY j.created_at DESC
     LIMIT ?
@@ -291,26 +339,30 @@ const stmts = {
   `),
 
   listJobLogRows: db.prepare(`
-    SELECT id, stdout_tail, stderr_tail, created_at, updated_at, started_at, finished_at
+    SELECT id, owner_user_id, stdout_tail, stderr_tail, created_at, updated_at, started_at, finished_at
     FROM jobs
+    WHERE (? IS NULL OR owner_user_id = ?)
     ORDER BY updated_at DESC
     LIMIT ?
   `),
 
   getJobLogRow: db.prepare(`
-    SELECT id, stdout_tail, stderr_tail, created_at, updated_at, started_at, finished_at
+    SELECT id, owner_user_id, stdout_tail, stderr_tail, created_at, updated_at, started_at, finished_at
     FROM jobs
     WHERE id = ?
   `),
 
   deleteFinishedJobs: db.prepare(`
     DELETE FROM jobs
-    WHERE state IN ('completed', 'cancelled')
+    WHERE (? IS NULL OR owner_user_id = ?)
+      AND state IN ('completed', 'cancelled')
   `),
 
   deleteJobById: db.prepare(`
     DELETE FROM jobs
-    WHERE id = ? AND state IN ('completed', 'failed', 'cancelled')
+    WHERE id = ?
+      AND (? IS NULL OR owner_user_id = ?)
+      AND state IN ('completed', 'failed', 'cancelled')
   `),
 };
 
@@ -328,6 +380,7 @@ export function insertJob(job) {
     job.progress_hint,
     job.destination_id ?? null,
     job.destination_path ?? null,
+    job.owner_user_id ?? null,
     job.created_at,
     job.updated_at
   );
@@ -360,34 +413,36 @@ export function updateJob(id, fields) {
   );
 }
 
-/** Get a single job by ID, including its tracks. Returns null if not found. */
-export function getJob(id) {
+/** Get a single job by ID, including its tracks. Returns null if not found or not owned. */
+export function getJob(id, ownerUserId = null) {
   const row = stmts.getJob.get(id);
   if (!row) return null;
+  if (ownerUserId != null && row.owner_user_id !== ownerUserId) return null;
   return hydrateJob(row);
 }
 
-/** Get an active job by Apple Music URL (for duplicate detection). */
-export function getActiveJobByUrl(url) {
-  const row = stmts.getJobByUrl.get(url);
+/** Get an active job by Apple Music URL (scoped by owner when set). */
+export function getActiveJobByUrl(url, ownerUserId = null) {
+  const row = stmts.getJobByUrl.get(url, ownerUserId, ownerUserId);
   return row ? hydrateJob(row) : null;
 }
 
 /**
- * List jobs with optional status filter.
+ * List jobs with optional status filter and optional owner scoping.
  * @param {'active'|'completed'|'failed'|'all'} filter
  * @param {number} limit
+ * @param {string|null} ownerUserId
  */
-export function listJobs(filter = 'all', limit = 50) {
+export function listJobs(filter = 'all', limit = 50, ownerUserId = null) {
   let rows;
   if (filter === 'active') {
-    rows = stmts.listJobsActive.all(limit);
+    rows = stmts.listJobsActive.all(ownerUserId, ownerUserId, limit);
   } else if (filter === 'completed') {
-    rows = stmts.listJobsCompleted.all(limit);
+    rows = stmts.listJobsCompleted.all(ownerUserId, ownerUserId, limit);
   } else if (filter === 'failed') {
-    rows = stmts.listJobsFailed.all(limit);
+    rows = stmts.listJobsFailed.all(ownerUserId, ownerUserId, limit);
   } else {
-    rows = stmts.listJobsAll.all(limit);
+    rows = stmts.listJobsAll.all(ownerUserId, ownerUserId, limit);
   }
   return rows.map(hydrateJobSummary);
 }
@@ -408,19 +463,20 @@ export function insertTracks(jobId, tracks) {
 
 /**
  * Delete completed and cancelled jobs (and their tracks). Active and failed jobs are untouched.
+ * When `ownerUserId` is supplied, only deletes that user's finished jobs.
  * @returns {number} number of jobs removed
  */
-export function deleteFinishedJobs() {
-  const result = stmts.deleteFinishedJobs.run();
+export function deleteFinishedJobs(ownerUserId = null) {
+  const result = stmts.deleteFinishedJobs.run(ownerUserId, ownerUserId);
   return Number(result.changes ?? 0);
 }
 
 /**
- * Delete a single finished/failed/cancelled job by ID.
+ * Delete a single finished/failed/cancelled job by ID (scoped by owner when set).
  * @returns {number} number of jobs removed (0 or 1)
  */
-export function deleteJobById(id) {
-  const result = stmts.deleteJobById.run(id);
+export function deleteJobById(id, ownerUserId = null) {
+  const result = stmts.deleteJobById.run(id, ownerUserId, ownerUserId);
   return Number(result.changes ?? 0);
 }
 
@@ -430,13 +486,168 @@ export function getActiveJobs() {
 }
 
 /** Latest N jobs with their captured amdl output (for GET /logs). */
-export function listJobLogRows(limit = 500) {
-  return stmts.listJobLogRows.all(limit);
+export function listJobLogRows(limit = 500, ownerUserId = null) {
+  return stmts.listJobLogRows.all(ownerUserId, ownerUserId, limit);
 }
 
-/** Single job's captured amdl output, or null if the job does not exist. */
-export function getJobLogRow(id) {
-  return stmts.getJobLogRow.get(id) ?? null;
+/** Single job's captured amdl output, or null if not found or owned by someone else. */
+export function getJobLogRow(id, ownerUserId = null) {
+  const row = stmts.getJobLogRow.get(id);
+  if (!row) return null;
+  if (ownerUserId != null && row.owner_user_id !== ownerUserId) return null;
+  return row;
+}
+
+// ── User & Session DB API ────────────────────────────────────────────────────
+
+function hydratePublicUser(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    username: row.username,
+    displayName: row.display_name,
+    defaultDestinationId: row.default_destination_id ?? null,
+    role: row.role || 'user',
+    avatarUpdatedAt: row.avatar_updated_at ?? null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export function upsertUser({ id, username, displayName, passwordHash, defaultDestinationId = null, role = 'user' }) {
+  const normUsername = String(username).trim().toLowerCase();
+  const userId = String(id || normUsername).trim().toLowerCase();
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO users (id, username, display_name, password_hash, default_destination_id, role, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      username               = excluded.username,
+      display_name           = excluded.display_name,
+      password_hash          = excluded.password_hash,
+      default_destination_id = excluded.default_destination_id,
+      role                   = excluded.role,
+      updated_at             = excluded.updated_at
+  `).run(userId, normUsername, displayName || normUsername, passwordHash, defaultDestinationId, role, now, now);
+  return getUserById(userId);
+}
+
+export function getUserRowByUsername(username) {
+  const norm = String(username || '').trim().toLowerCase();
+  if (!norm) return null;
+  return db.prepare('SELECT * FROM users WHERE lower(username) = ? LIMIT 1').get(norm) ?? null;
+}
+
+export function getUserRowById(id) {
+  return db.prepare('SELECT * FROM users WHERE id = ? LIMIT 1').get(id) ?? null;
+}
+
+export function getUserById(id) {
+  return hydratePublicUser(getUserRowById(id));
+}
+
+export function listUsers() {
+  return db.prepare('SELECT * FROM users ORDER BY username ASC').all().map(hydratePublicUser);
+}
+
+export function updateUserPassword(id, passwordHash) {
+  const now = new Date().toISOString();
+  const result = db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').run(passwordHash, now, id);
+  return Number(result.changes ?? 0) > 0;
+}
+
+export function updateUserAvatar(id, avatarBuffer, mimeType) {
+  const now = new Date().toISOString();
+  db.prepare(
+    'UPDATE users SET avatar_data = ?, avatar_mime = ?, avatar_updated_at = ?, updated_at = ? WHERE id = ?'
+  ).run(avatarBuffer, mimeType, now, now, id);
+  return getUserById(id);
+}
+
+export function clearUserAvatar(id) {
+  const now = new Date().toISOString();
+  db.prepare(
+    'UPDATE users SET avatar_data = NULL, avatar_mime = NULL, avatar_updated_at = NULL, updated_at = ? WHERE id = ?'
+  ).run(now, id);
+  return getUserById(id);
+}
+
+export function getUserAvatar(id) {
+  const row = db.prepare(
+    'SELECT avatar_data, avatar_mime, avatar_updated_at FROM users WHERE id = ? LIMIT 1'
+  ).get(id);
+  if (!row || !row.avatar_data) return null;
+  return {
+    data: Buffer.from(row.avatar_data),
+    mimeType: row.avatar_mime || 'image/jpeg',
+    updatedAt: row.avatar_updated_at ?? null,
+  };
+}
+
+export function deleteUserById(id) {
+  const result = db.prepare('DELETE FROM users WHERE id = ?').run(id);
+  return Number(result.changes ?? 0) > 0;
+}
+
+export function backfillUnownedJobsByDestination(userId, destinationId) {
+  if (!userId || !destinationId) return 0;
+  const result = db.prepare(
+    'UPDATE jobs SET owner_user_id = ? WHERE owner_user_id IS NULL AND destination_id = ?'
+  ).run(userId, destinationId);
+  return Number(result.changes ?? 0);
+}
+
+export function createSession({ tokenHash, userId, expiresAt }) {
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO sessions (token_hash, user_id, created_at, last_used_at, expires_at)
+    VALUES (?, ?, ?, ?, ?)
+  `).run(tokenHash, userId, now, now, expiresAt);
+}
+
+export function getSessionWithUser(tokenHash) {
+  if (!tokenHash) return null;
+  const now = new Date().toISOString();
+  const row = db.prepare(`
+    SELECT s.token_hash, s.expires_at,
+           u.id AS u_id, u.username AS u_username, u.display_name AS u_display_name,
+           u.default_destination_id AS u_default_destination_id, u.role AS u_role,
+           u.avatar_updated_at AS u_avatar_updated_at,
+           u.created_at AS u_created_at, u.updated_at AS u_updated_at
+    FROM sessions s
+    JOIN users u ON u.id = s.user_id
+    WHERE s.token_hash = ? AND s.expires_at > ?
+    LIMIT 1
+  `).get(tokenHash, now);
+  if (!row) return null;
+
+  db.prepare('UPDATE sessions SET last_used_at = ? WHERE token_hash = ?').run(now, tokenHash);
+  return {
+    expiresAt: row.expires_at,
+    user: {
+      id: row.u_id,
+      username: row.u_username,
+      displayName: row.u_display_name,
+      defaultDestinationId: row.u_default_destination_id ?? null,
+      role: row.u_role || 'user',
+      avatarUpdatedAt: row.u_avatar_updated_at ?? null,
+      createdAt: row.u_created_at,
+      updatedAt: row.u_updated_at,
+    },
+  };
+}
+
+export function deleteSession(tokenHash) {
+  if (!tokenHash) return 0;
+  const result = db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash);
+  return Number(result.changes ?? 0);
+}
+
+export function deleteOtherSessionsForUser(userId, keepTokenHash) {
+  const result = db.prepare(
+    'DELETE FROM sessions WHERE user_id = ? AND token_hash != ?'
+  ).run(userId, keepTokenHash || '');
+  return Number(result.changes ?? 0);
 }
 
 // ── Monitor DB API ────────────────────────────────────────────────────────────
@@ -656,6 +867,7 @@ function hydrateJob(row) {
     stderrTail:   row.stderr_tail,
     destinationId:   row.destination_id,
     destinationPath: row.destination_path,
+    ownerUserId:     row.owner_user_id ?? null,
     createdAt:    row.created_at,
     updatedAt:    row.updated_at,
     startedAt:    row.started_at,
@@ -690,6 +902,7 @@ function hydrateJobSummary(row) {
     stderrTail:       row.stderr_tail,
     destinationId:    row.destination_id,
     destinationPath:  row.destination_path,
+    ownerUserId:      row.owner_user_id ?? null,
     createdAt:        row.created_at,
     updatedAt:        row.updated_at,
     startedAt:        row.started_at,

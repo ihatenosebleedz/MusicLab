@@ -7,13 +7,16 @@ import { v4 as uuidv4 } from 'uuid';
 import { parseAppleMusicUrl } from './urlParser.js';
 import { insertJob, getJob, getActiveJobByUrl, listJobs, deleteFinishedJobs, deleteJobById } from './db.js';
 import { enqueueJob, cancelJob } from './jobRunner.js';
-import { resolveDestination } from './destinations.js';
+import { resolveDestination, isAdminAuth } from './destinations.js';
 
 export const jobsRouter = Router();
 
 // POST /jobs — Submit import job
 jobsRouter.post('/', (req, res) => {
   const { url, name, destinationId } = req.body || {};
+  const ownerUserId = req.auth?.userId ?? null;
+  const isAdmin = isAdminAuth(req.auth);
+  const userDefaultDestinationId = req.auth?.user?.defaultDestinationId ?? null;
 
   const parsed = parseAppleMusicUrl(url);
   if (!parsed.valid) {
@@ -26,10 +29,35 @@ jobsRouter.post('/', (req, res) => {
     });
   }
 
-  // Server-side destination id → absolute path (defaults when omitted).
+  // Non-admin users may only download to their own assigned library.
+  // Admin (`bryon`) and static server tokens may pick any configured destination.
+  const requestedDest = (destinationId ?? '').toString().trim();
+  if (!isAdmin) {
+    if (!userDefaultDestinationId) {
+      return res.status(403).json({
+        error: {
+          code: 'DESTINATION_FORBIDDEN',
+          message: 'Your account does not have an assigned music library.'
+        }
+      });
+    }
+    if (requestedDest && requestedDest !== userDefaultDestinationId) {
+      return res.status(403).json({
+        error: {
+          code: 'DESTINATION_FORBIDDEN',
+          message: 'You can only download to your own library.'
+        }
+      });
+    }
+  }
+
+  // Server-side destination id → absolute path (defaults to user's library, then server default).
   let destination;
   try {
-    destination = resolveDestination(destinationId);
+    destination = resolveDestination(
+      isAdmin ? destinationId : userDefaultDestinationId,
+      userDefaultDestinationId
+    );
   } catch (err) {
     if (err.code === 'INVALID_DESTINATION') {
       return res.status(400).json({
@@ -39,8 +67,8 @@ jobsRouter.post('/', (req, res) => {
     throw err;
   }
 
-  // Deduplication / active job check
-  const activeExisting = getActiveJobByUrl(parsed.cleanUrl);
+  // Deduplication / active job check (scoped per user so two users can queue the same item)
+  const activeExisting = getActiveJobByUrl(parsed.cleanUrl, ownerUserId);
   if (activeExisting) {
     return res.status(409).json({
       error: {
@@ -63,6 +91,7 @@ jobsRouter.post('/', (req, res) => {
     progress_hint: 'Job enqueued',
     destination_id: destination.id || null,
     destination_path: destination.path,
+    owner_user_id: ownerUserId,
     created_at: now,
     updated_at: now
   };
@@ -70,27 +99,30 @@ jobsRouter.post('/', (req, res) => {
   insertJob(jobRecord);
   enqueueJob(id);
 
-  const created = getJob(id);
+  const created = getJob(id, ownerUserId);
   return res.status(201).json(created);
 });
 
-// GET /jobs — List import jobs
+// GET /jobs — List import jobs (strictly scoped to signed-in user when user auth)
 jobsRouter.get('/', (req, res) => {
+  const ownerUserId = req.auth?.userId ?? null;
   const { status = 'all', limit = '50' } = req.query;
   const parsedLimit = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 100);
-  const jobs = listJobs(status, parsedLimit);
+  const jobs = listJobs(status, parsedLimit, ownerUserId);
   return res.json({ jobs });
 });
 
-// DELETE /jobs/done — Remove completed and cancelled jobs
+// DELETE /jobs/done — Remove completed and cancelled jobs for the signed-in user
 jobsRouter.delete('/done', (req, res) => {
-  const deleted = deleteFinishedJobs();
+  const ownerUserId = req.auth?.userId ?? null;
+  const deleted = deleteFinishedJobs(ownerUserId);
   return res.json({ deleted });
 });
 
 // DELETE /jobs/:id — Remove a single finished/failed/cancelled job
 jobsRouter.delete('/:id', (req, res) => {
-  const job = getJob(req.params.id);
+  const ownerUserId = req.auth?.userId ?? null;
+  const job = getJob(req.params.id, ownerUserId);
   if (!job) {
     return res.status(404).json({
       error: {
@@ -99,7 +131,7 @@ jobsRouter.delete('/:id', (req, res) => {
       }
     });
   }
-  const deleted = deleteJobById(req.params.id);
+  const deleted = deleteJobById(req.params.id, ownerUserId);
   if (deleted === 0) {
     return res.status(400).json({
       error: {
@@ -113,7 +145,8 @@ jobsRouter.delete('/:id', (req, res) => {
 
 // GET /jobs/:id — Inspect single job
 jobsRouter.get('/:id', (req, res) => {
-  const job = getJob(req.params.id);
+  const ownerUserId = req.auth?.userId ?? null;
+  const job = getJob(req.params.id, ownerUserId);
   if (!job) {
     return res.status(404).json({
       error: {
@@ -127,7 +160,8 @@ jobsRouter.get('/:id', (req, res) => {
 
 // POST /jobs/:id/cancel — Cancel active job
 jobsRouter.post('/:id/cancel', (req, res) => {
-  const job = getJob(req.params.id);
+  const ownerUserId = req.auth?.userId ?? null;
+  const job = getJob(req.params.id, ownerUserId);
   if (!job) {
     return res.status(404).json({
       error: {

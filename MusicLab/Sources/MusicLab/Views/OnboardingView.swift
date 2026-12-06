@@ -1,132 +1,181 @@
 import SwiftUI
 
-/// First-run setup. Collects backend connection details and only
-/// advances once the backend is verified reachable.
-public struct OnboardingView: View {
+/// Sign-in and initial server connection view.
+/// Authenticates against the backend with username & password and persists
+/// a per-user session token so each user sees only their own downloaded music.
+public struct LoginView: View {
     @EnvironmentObject private var appState: AppState
     @Environment(\.accentOption) private var accentOption
-    @State private var isShowingToken: Bool = false
-    
+    @State private var username: String = ""
+    @State private var password: String = ""
+    @State private var isShowingPassword: Bool = false
+    @FocusState private var focusedField: Field?
+
+    private enum Field: Hashable {
+        case serverUrl, username, password
+    }
+
     public init() {}
-    
+
+    private var canSubmit: Bool {
+        !appState.isSigningIn
+            && !appState.serverConfig.backendUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !password.isEmpty
+    }
+
     public var body: some View {
         ScrollView {
             VStack(spacing: Spacing.xl) {
                 // Header
                 VStack(spacing: Spacing.md) {
                     AppLogoView(size: 84)
-                    
+
                     Text("Welcome to MusicLab")
                         .font(.title.weight(.bold))
                         .foregroundStyle(Theme.textPrimary)
-                    
-                    Text("Connect to your backend to search and download from Apple Music.")
+
+                    Text("Sign in to download music and view your personal library queue.")
                         .font(.subheadline)
                         .foregroundStyle(Theme.textSecondary)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, Spacing.lg)
                 }
                 .padding(.top, Spacing.xl)
-                
-                // Connection fields
+
+                // Server + Credentials card
                 VStack(alignment: .leading, spacing: Spacing.lg) {
                     field(label: "Backend URL (Tailscale or LAN)") {
-                        TextField("http://your-backend-host:3000", text: $appState.serverConfig.backendUrl)
+                        TextField("http://your-backend-host:3001", text: $appState.serverConfig.backendUrl)
                             .textInputAutocapitalization(.never)
                             .disableAutocorrection(true)
                             .keyboardType(.URL)
                             .submitLabel(.next)
+                            .focused($focusedField, equals: .serverUrl)
+                            .onSubmit {
+                                focusedField = .username
+                            }
                     }
 
                     Divider()
-                    
+
+                    field(label: "Username") {
+                        TextField("Enter username", text: $username)
+                            .textInputAutocapitalization(.never)
+                            .disableAutocorrection(true)
+                            .textContentType(.username)
+                            .submitLabel(.next)
+                            .focused($focusedField, equals: .username)
+                            .onSubmit {
+                                focusedField = .password
+                            }
+                    }
+
+                    Divider()
+
                     VStack(alignment: .leading, spacing: Spacing.xs) {
                         HStack {
-                            Text("API Bearer Token")
+                            Text("Password")
                                 .font(.caption)
                                 .foregroundStyle(Theme.textSecondary)
                             Spacer()
                             Button {
-                                isShowingToken.toggle()
+                                isShowingPassword.toggle()
                             } label: {
-                                Image(systemName: isShowingToken ? "eye.slash" : "eye")
+                                Image(systemName: isShowingPassword ? "eye.slash" : "eye")
                                     .font(.caption)
                                     .foregroundStyle(accentOption.color)
                             }
-                            .accessibilityLabel(isShowingToken ? "Hide bearer token" : "Show bearer token")
+                            .accessibilityLabel(isShowingPassword ? "Hide password" : "Show password")
                         }
-                        
-                        if isShowingToken {
-                            TextField("Enter 32+ character bearer token", text: $appState.serverConfig.bearerToken)
-                                .textInputAutocapitalization(.never)
-                                .disableAutocorrection(true)
-                                .submitLabel(.go)
-                                .onSubmit {
-                                    appState.testAndCompleteOnboarding()
-                                }
-                        } else {
-                            SecureField("Enter 32+ character bearer token", text: $appState.serverConfig.bearerToken)
-                                .submitLabel(.go)
-                                .onSubmit {
-                                    appState.testAndCompleteOnboarding()
-                                }
+
+                        Group {
+                            if isShowingPassword {
+                                TextField("Enter password", text: $password)
+                                    .textInputAutocapitalization(.never)
+                                    .disableAutocorrection(true)
+                            } else {
+                                SecureField("Enter password", text: $password)
+                            }
+                        }
+                        .textContentType(.password)
+                        .submitLabel(.go)
+                        .focused($focusedField, equals: .password)
+                        .onSubmit {
+                            attemptSignIn()
                         }
                     }
 
-                    Divider()
-                    
-                    // Status
-                    HStack(spacing: Spacing.sm) {
-                        if appState.isCheckingServer {
-                            ProgressView().tint(Theme.info)
-                            Text("Checking connection…")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(Theme.info)
-                        } else if appState.isServerOnline {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(Theme.success)
-                            Text(appState.serverStatusMessage)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(Theme.success)
-                        } else {
-                            Image(systemName: "info.circle")
-                                .foregroundStyle(Theme.textSecondary)
-                            Text(appState.serverStatusMessage)
+                    if let errorMessage = appState.authErrorMessage, !errorMessage.isEmpty {
+                        Divider()
+                        HStack(alignment: .top, spacing: Spacing.sm) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(Theme.error)
+                            Text(errorMessage)
                                 .font(.caption)
-                                .foregroundStyle(Theme.textSecondary)
+                                .foregroundStyle(Theme.error)
+                            Spacer()
                         }
-                        Spacer()
                     }
                 }
                 .padding(Spacing.lg)
                 .cardSurface(cornerRadius: CornerRadius.lg)
                 .padding(.horizontal, Spacing.lg)
-                
-                // Actions
-                VStack(spacing: Spacing.sm) {
-                    Button {
-                        appState.testAndCompleteOnboarding()
-                    } label: {
-                        Text(appState.isCheckingServer ? "Testing…" : "Test & Continue")
-                    }
-                    .buttonStyle(MusicButtonStyle(.primary))
-                    .disabled(appState.isCheckingServer || appState.serverConfig.backendUrl.isEmpty || appState.serverConfig.bearerToken.isEmpty)
-                    
-                    Button {
-                        appState.skipOnboarding()
-                    } label: {
-                        Text("Set up later in Settings")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.textSecondary)
+
+                // Sign in button
+                Button {
+                    attemptSignIn()
+                } label: {
+                    HStack(spacing: Spacing.sm) {
+                        if appState.isSigningIn {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(.white)
+                            Text("Signing In…")
+                        } else {
+                            Image(systemName: "person.badge.key.fill")
+                            Text("Sign In")
+                        }
                     }
                 }
+                .buttonStyle(MusicButtonStyle(.primary))
+                .disabled(!canSubmit)
                 .padding(.horizontal, Spacing.lg)
                 .padding(.bottom, Spacing.xl)
             }
         }
         .background(Theme.background.ignoresSafeArea())
+        .onAppear {
+            if username.isEmpty && !appState.authUsername.isEmpty {
+                username = appState.authUsername
+            }
+            if appState.serverConfig.backendUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                focusedField = .serverUrl
+            } else if username.isEmpty {
+                focusedField = .username
+            } else {
+                focusedField = .password
+            }
+        }
     }
-    
+
+    private func attemptSignIn() {
+        guard canSubmit else { return }
+        let enteredUrl = appState.serverConfig.backendUrl
+        let enteredUser = username
+        let enteredPass = password
+        Task {
+            let success = await appState.signIn(
+                backendUrl: enteredUrl,
+                username: enteredUser,
+                password: enteredPass
+            )
+            if success {
+                password = ""
+            }
+        }
+    }
+
     @ViewBuilder
     private func field<Content: View>(label: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: Spacing.xs) {
@@ -137,3 +186,5 @@ public struct OnboardingView: View {
         }
     }
 }
+
+public typealias OnboardingView = LoginView

@@ -25,6 +25,7 @@ const MAX_LIMIT = 500;
 
 /** Credential-shaped patterns (name = value / name: value / Bearer <jwt>). */
 const SECRET_PATTERNS = [
+  [/\bml_sess_[A-Za-z0-9_-]+\b/g, '[REDACTED]'],
   [/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]'],
   [
     /\b(media-user-token|authorization-token|access-token|refresh-token|authorization|password|passwd|pwd|secret|api[-_]?key|bearer|token)(\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;"'}]+)/gi,
@@ -86,8 +87,8 @@ function readFileEntries(path, source) {
   return { available: true, entries };
 }
 
-function jobEntries(jobId) {
-  const rows = jobId ? [getJobLogRow(jobId)].filter(Boolean) : listJobLogRows(500);
+function jobEntries(jobId, ownerUserId = null) {
+  const rows = jobId ? [getJobLogRow(jobId, ownerUserId)].filter(Boolean) : listJobLogRows(500, ownerUserId);
   const entries = [];
 
   for (const row of rows) {
@@ -121,6 +122,7 @@ function jobEntries(jobId) {
  * 401 (auth) | 400 (bad params) | 200 { logs, page, available }
  */
 logsRouter.get('/', (req, res) => {
+  const ownerUserId = req.auth?.userId ?? null;
   const { source = 'all', jobId, limit = '100', offset = '0' } = req.query;
 
   if (!SOURCES.includes(source)) {
@@ -138,7 +140,7 @@ logsRouter.get('/', (req, res) => {
   const pageOffset = Math.min(Math.max(Number.isFinite(parsedOffset) ? parsedOffset : 0, 0), 1_000_000);
 
   if (jobId) {
-    const job = getJobLogRow(jobId);
+    const job = getJobLogRow(jobId, ownerUserId);
     if (!job) {
       return res.status(404).json({
         error: {
@@ -154,24 +156,26 @@ logsRouter.get('/', (req, res) => {
 
   if (jobId) {
     // A jobId scopes the result to that job's captured output only.
-    const result = jobEntries(jobId);
+    const result = jobEntries(jobId, ownerUserId);
     available.job = result.available;
     entries.push(...result.entries);
   } else {
-    if (source === 'all' || source === 'backend') {
+    const allowSystemLogs = !ownerUserId || req.auth?.user?.role === 'admin';
+
+    if ((source === 'all' || source === 'backend') && allowSystemLogs) {
       const result = readFileEntries(config.logs.file, 'backend');
       available.backend = result.available;
       entries.push(...result.entries);
     }
 
-    if (source === 'all' || source === 'wrapper') {
+    if ((source === 'all' || source === 'wrapper') && allowSystemLogs) {
       const result = readFileEntries(config.logs.wrapperFile, 'wrapper');
       available.wrapper = result.available;
       entries.push(...result.entries);
     }
 
     if (source === 'all' || source === 'job') {
-      const result = jobEntries();
+      const result = jobEntries(null, ownerUserId);
       available.job = result.available;
       entries.push(...result.entries);
     }

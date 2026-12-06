@@ -10,32 +10,49 @@ import { config } from './config.js';
 
 export const destinationsRouter = Router();
 
+export function isAdminAuth(auth) {
+  return auth?.type === 'admin' || auth?.user?.role === 'admin';
+}
+
 /**
- * GET /destinations → { destinations: [{ id, isDefault }], defaultId }
- * Paths are intentionally omitted from the response — ids are the contract.
+ * GET /destinations → { destinations: [{ id, isDefault }], defaultId, canSelectDestination }
+ * Regular users only see their own assigned library; admins see all libraries.
  */
 destinationsRouter.get('/', (req, res) => {
-  const destinations = Object.keys(config.destinations.map).map((id) => ({
+  const canSelect = isAdminAuth(req.auth);
+  const userDefault = req.auth?.user?.defaultDestinationId;
+  const effectiveDefault = (userDefault && userDefault in config.destinations.map)
+    ? userDefault
+    : (config.destinations.defaultId || null);
+
+  let keys = Object.keys(config.destinations.map);
+  if (!canSelect) {
+    keys = (userDefault && userDefault in config.destinations.map) ? [userDefault] : [];
+  }
+
+  const destinations = keys.map((id) => ({
     id,
-    isDefault: id === config.destinations.defaultId
+    isDefault: id === (canSelect ? effectiveDefault : userDefault)
   }));
 
   return res.json({
     destinations,
-    defaultId: config.destinations.defaultId || null
+    defaultId: canSelect ? effectiveDefault : (userDefault || null),
+    canSelectDestination: canSelect
   });
 });
 
 /**
  * Resolve a requested destination id to its absolute path.
  *
- * - empty/undefined id → configured default (or null when unconfigured)
+ * - empty/undefined id → user's default destination (when configured) else server default
  * - unknown id → throws a caller-readable error
  * @returns {{ id: string, path: string|null }}
  */
-export function resolveDestination(requestedId) {
+export function resolveDestination(requestedId, userDefaultId = null) {
   const { map, defaultId } = config.destinations;
-  const id = (requestedId ?? '').toString().trim() || defaultId;
+  const fallback = (userDefaultId && userDefaultId in map) ? userDefaultId : defaultId;
+  const id = (requestedId ?? '').toString().trim() || fallback;
   if (!id) return { id: '', path: null };
   const path = map[id];
   if (!path) {

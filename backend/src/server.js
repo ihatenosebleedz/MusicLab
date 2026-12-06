@@ -4,7 +4,7 @@
 
 import express from 'express';
 import { config } from './config.js';
-import { requireAuth } from './auth.js';
+import { requireAuth, authRouter } from './auth.js';
 import { healthRouter } from './health.js';
 import { jobsRouter } from './jobs.js';
 import { logsRouter } from './logs.js';
@@ -15,10 +15,11 @@ import { recoverActiveJobs } from './jobRunner.js';
 export function createApp() {
   const app = express();
 
-  app.use(express.json());
+  app.use(express.json({ limit: '4mb' }));
 
-  // Public unauthenticated health check
+  // Public unauthenticated health check and login/session endpoints
   app.use('/', healthRouter);
+  app.use('/auth', authRouter);
 
   // Authenticated routes
   app.use('/catalog', requireAuth, catalogRouter);

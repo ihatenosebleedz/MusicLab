@@ -64,10 +64,10 @@ struct MusicLabApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if appState.hasCompletedOnboarding {
+                if appState.isAuthenticated {
                     ContentView()
                 } else {
-                    OnboardingView()
+                    LoginView()
                 }
             }
             .environmentObject(appState)
@@ -79,8 +79,8 @@ struct MusicLabApp: App {
             .onChange(of: scenePhase) { _, newPhase in
                 appState.handleScenePhaseChange(newPhase)
             }
-            .onChange(of: appState.hasCompletedOnboarding) { _, completed in
-                if completed {
+            .onChange(of: appState.isAuthenticated) { _, authenticated in
+                if authenticated {
                     appState.executePendingSearchIfNeeded()
                 }
             }

@@ -85,6 +85,22 @@ public struct SearchView: View {
                 consumePendingSearchIfNeeded()
             }
             .navigationTitle("Download")
+            .toolbar {
+                if let user = appState.currentUser {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            appState.selectedTab = .settings
+                        } label: {
+                            UserAvatarView(
+                                displayName: user.displayName,
+                                imageData: appState.userAvatarData,
+                                size: 30
+                            )
+                        }
+                        .accessibilityLabel("Signed in as \(user.displayName) — open Settings")
+                    }
+                }
+            }
         }
     }
 
