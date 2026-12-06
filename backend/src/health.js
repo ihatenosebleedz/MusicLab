@@ -26,7 +26,7 @@ healthRouter.get('/health', async (req, res) => {
 
   return res.json({
     status: 'ok',
-    version: '1.1.0',
+    version: '1.2.0',
     timestamp: new Date().toISOString(),
     services: {
       amdl: {

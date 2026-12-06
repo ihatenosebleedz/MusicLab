@@ -78,7 +78,8 @@ public final class AppleMusicAuthService: ObservableObject {
                     artistName: track.artistName,
                     durationSeconds: Int(track.duration ?? 0),
                     isExplicit: track.contentRating == .explicit,
-                    appleMusicUrl: track.url?.absoluteString ?? "https://music.apple.com/us/song/\(track.id.rawValue)"
+                    appleMusicUrl: track.url?.absoluteString ?? "https://music.apple.com/us/song/\(track.id.rawValue)",
+                    previewUrl: track.previewAssets?.first?.url?.absoluteString
                 ))
             }
         }

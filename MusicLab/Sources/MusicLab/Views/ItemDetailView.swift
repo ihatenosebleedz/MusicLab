@@ -4,6 +4,7 @@ import MusicLabCore
 public struct ItemDetailView: View {
     public let item: CatalogItem
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var previewPlayer: AudioPreviewPlayer
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accentOption) private var accentOption
     @State private var detailedItem: CatalogItem? = nil
@@ -99,6 +100,7 @@ public struct ItemDetailView: View {
     @ViewBuilder
     private var primaryActionSection: some View {
         let existingJob = appState.job(forAppleMusicUrl: displayItem.appleMusicUrl)
+        VStack(spacing: Spacing.sm) {
         if let existingJob, existingJob.state.isActive {
             MusicCard {
                 HStack(spacing: Spacing.md) {
@@ -133,6 +135,61 @@ public struct ItemDetailView: View {
             .disabled(appState.isSubmitting)
             .padding(.horizontal)
         }
+
+        if displayItem.type == .song, let previewUrl = displayItem.previewUrl {
+            songPreviewButton(previewUrl: previewUrl)
+        }
+        }
+    }
+
+    @ViewBuilder
+    private func songPreviewButton(previewUrl: String) -> some View {
+        let isCurrent = previewPlayer.isCurrent(id: displayItem.id)
+        let isPlaying = previewPlayer.isPlaying(id: displayItem.id)
+        let isLoading = previewPlayer.isLoading(id: displayItem.id)
+
+        Button {
+            previewPlayer.togglePlay(
+                id: displayItem.id,
+                title: displayItem.title,
+                artistName: displayItem.artistName,
+                artworkUrl: displayItem.artworkUrl,
+                previewUrlString: previewUrl
+            )
+        } label: {
+            VStack(spacing: Spacing.xs) {
+                HStack(spacing: Spacing.sm) {
+                    if isLoading {
+                        ProgressView()
+                            .controlSize(.small)
+                            .tint(accentOption.color)
+                    } else {
+                        Image(systemName: isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                    }
+                    Text(isPlaying ? "Pause Preview" : (isCurrent && previewPlayer.progress > 0 ? "Resume Preview" : "Preview (30s)"))
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(accentOption.color)
+                .frame(maxWidth: .infinity)
+
+                if isCurrent {
+                    ProgressView(value: previewPlayer.progress)
+                        .tint(accentOption.color)
+                }
+            }
+            .padding(.vertical, Spacing.md)
+            .padding(.horizontal, Spacing.lg)
+            .tintedGlass(
+                accentOption.color.opacity(0.12),
+                in: RoundedRectangle(cornerRadius: CornerRadius.md, style: .continuous)
+            )
+        }
+        .padding(.horizontal)
+        .accessibilityLabel(
+            isPlaying
+                ? "Pause preview of \(displayItem.title)"
+                : "Play 30-second preview of \(displayItem.title)"
+        )
     }
 
     @ViewBuilder
@@ -167,7 +224,7 @@ public struct ItemDetailView: View {
                 } else if !displayItem.tracks.isEmpty {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(displayItem.tracks.enumerated()), id: \.offset) { index, track in
-                            trackRow(track)
+                            trackRow(track, at: index)
                             if index < displayItem.tracks.count - 1 {
                                 Divider()
                                     .padding(.leading, 56)
@@ -195,7 +252,7 @@ public struct ItemDetailView: View {
     }
 
     @ViewBuilder
-    private func trackRow(_ track: TrackItem) -> some View {
+    private func trackRow(_ track: TrackItem, at index: Int) -> some View {
         let trackUrl = appState.trackDownloadUrl(for: track, in: displayItem)
         let trackJob = appState.job(forAppleMusicUrl: trackUrl)
         let isSubmittingTrack = appState.submittingTrackIds.contains(track.id)
@@ -237,6 +294,20 @@ public struct ItemDetailView: View {
             }
 
             Spacer()
+
+            if let previewUrl = track.previewUrl {
+                let previewId = displayItem.type == .playlist
+                    ? "\(displayItem.id)-\(index)-\(track.id)"
+                    : track.id
+                PreviewPlayButton(
+                    id: previewId,
+                    title: track.title,
+                    artistName: track.artistName.isEmpty ? displayItem.artistName : track.artistName,
+                    artworkUrl: displayItem.artworkUrl,
+                    previewUrl: previewUrl,
+                    size: 28
+                )
+            }
 
             if isSubmittingTrack {
                 ProgressView()

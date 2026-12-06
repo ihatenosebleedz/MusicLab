@@ -25,6 +25,14 @@ public struct AMArtwork: Codable, Sendable {
     }
 }
 
+public struct AMPreview: Codable, Sendable {
+    public let url: String?
+
+    public init(url: String? = nil) {
+        self.url = url
+    }
+}
+
 public struct AMAttributes: Codable, Sendable {
     public let name: String
     public let artistName: String?
@@ -39,6 +47,7 @@ public struct AMAttributes: Codable, Sendable {
     public let trackCount: Int?
     public let isSingle: Bool?
     public let isPrerelease: Bool?
+    public let previews: [AMPreview]?
     
     public init(
         name: String,
@@ -53,7 +62,8 @@ public struct AMAttributes: Codable, Sendable {
         contentRating: String? = nil,
         trackCount: Int? = nil,
         isSingle: Bool? = nil,
-        isPrerelease: Bool? = nil
+        isPrerelease: Bool? = nil,
+        previews: [AMPreview]? = nil
     ) {
         self.name = name
         self.artistName = artistName
@@ -68,6 +78,7 @@ public struct AMAttributes: Codable, Sendable {
         self.trackCount = trackCount
         self.isSingle = isSingle
         self.isPrerelease = isPrerelease
+        self.previews = previews
     }
 }
 

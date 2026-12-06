@@ -41,6 +41,8 @@
 - **Real-Time Download Tracking:** Parses downloader stdout live to provide track numbers (`Track x of N`), decryption percent, live throughput, and ETA countdown.
 - **Smart Ordered Playlists:** Automatically resolves public Apple Music playlists, downloads catalog songs into proper artist/album directories, and writes an order-preserving `.m3u8` playlist for Navidrome.
 - **Multi-Library Destination Steering:** Switch between library targets (e.g. `Bryon's Library`, `Elijah's Library`) directly inside app Settings or per import.
+- **Multi-User Accounts & Profile Pictures:** Per-user login (`POST /auth/login`) with scrypt-hashed passwords, isolated download queues per user, custom profile pictures synced across devices, and admin-only destination selection.
+- **30-Second Apple Music Previews:** Stream free 30-second previews directly inside Search rows, Song detail views, Album/Playlist tracklists, and a floating mini-player bar with play/pause and progress tracking.
 - **Per-Track & Collection Downloads:** Browse album and playlist tracklists with full pagination beyond 100 tracks (plus personal MusicKit library playlists) and download individual songs or entire releases, with artist profile artwork on artist pages.
 - **Preserved Search & Live Theming:** Native SwiftUI design system with live accent theme switching (`Music Red`, `Pride`, `Blue`, `Green`, `Purple`, `Orange`, `Indigo`) that keeps your search query, filters, results, and navigation intact.
 - **Reliable Notifications & Dev Mode:** Foreground banners, background active-job polling, `BGAppRefreshTask` support, persisted queue cleanup (`Clear Done` / swipe-to-dismiss), and an optional Settings Dev Mode toggle for execution logs.

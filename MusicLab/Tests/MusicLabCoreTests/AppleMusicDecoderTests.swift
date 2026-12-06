@@ -38,7 +38,12 @@ final class AppleMusicDecoderTests: XCTestCase {
                         "artistName": "Kendrick Lamar",
                         "trackNumber": 1,
                         "durationInMillis": 331000,
-                        "contentRating": "explicit"
+                        "contentRating": "explicit",
+                        "previews": [
+                          {
+                            "url": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview126/v4/aa/bb/cc/track.m4a"
+                          }
+                        ]
                       }
                     }
                   ]
@@ -61,7 +66,12 @@ final class AppleMusicDecoderTests: XCTestCase {
                 "url": "https://music.apple.com/us/album/360/1732646278?i=1732646280",
                 "artwork": {
                   "url": "https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/21/d9/6a/21d96ad8-12c8-8988-cb9d-d6ee65bebb4a/5054197949313.jpg/{w}x{h}bb.jpg"
-                }
+                },
+                "previews": [
+                  {
+                    "url": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/12/34/56/example.m4a"
+                  }
+                ]
               }
             }
           ]
@@ -88,6 +98,10 @@ final class AppleMusicDecoderTests: XCTestCase {
         XCTAssertEqual(album?.tracks.first?.trackNumber, 1)
         XCTAssertEqual(album?.tracks.first?.isExplicit, true)
         XCTAssertEqual(album?.tracks.first?.formattedDuration, "5:31")
+        XCTAssertEqual(
+            album?.tracks.first?.previewUrl,
+            "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview126/v4/aa/bb/cc/track.m4a"
+        )
         XCTAssertTrue(album?.artworkUrl?.contains("600x600bb.jpg") == true)
         
         // Song verification
@@ -96,6 +110,10 @@ final class AppleMusicDecoderTests: XCTestCase {
         XCTAssertEqual(song?.title, "360")
         XCTAssertEqual(song?.artistName, "Charli xcx")
         XCTAssertEqual(song?.albumName, "BRAT")
+        XCTAssertEqual(
+            song?.previewUrl,
+            "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/12/34/56/example.m4a"
+        )
     }
     
     func testArtworkFormatting() {
@@ -176,7 +194,12 @@ final class AppleMusicDecoderTests: XCTestCase {
                 "artistName": "Artist A",
                 "trackNumber": 9,
                 "durationInMillis": 195000,
-                "url": "https://music.apple.com/us/album/a/1?i=9001"
+                "url": "https://music.apple.com/us/album/a/1?i=9001",
+                "previews": [
+                  {
+                    "url": "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/00/11/22/9001.m4a"
+                  }
+                ]
               }
             },
             {
@@ -204,7 +227,12 @@ final class AppleMusicDecoderTests: XCTestCase {
         // Playlists use sequential playlist index rather than source album trackNumber.
         XCTAssertEqual(page.tracks[0].trackNumber, 101)
         XCTAssertEqual(page.tracks[0].appleMusicUrl, "https://music.apple.com/us/album/a/1?i=9001")
+        XCTAssertEqual(
+            page.tracks[0].previewUrl,
+            "https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview115/v4/00/11/22/9001.m4a"
+        )
         XCTAssertEqual(page.tracks[1].trackNumber, 102)
         XCTAssertEqual(page.tracks[1].appleMusicUrl, "https://music.apple.com/us/song/9002")
+        XCTAssertNil(page.tracks[1].previewUrl)
     }
 }

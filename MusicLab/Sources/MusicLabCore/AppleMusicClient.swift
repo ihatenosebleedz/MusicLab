@@ -543,7 +543,8 @@ public enum AppleMusicParsing {
                 artistName: trackAttrs.artistName ?? parentArtistName ?? "Unknown Artist",
                 durationSeconds: durationSec,
                 isExplicit: isExplicit,
-                appleMusicUrl: trackUrl
+                appleMusicUrl: trackUrl,
+                previewUrl: trackAttrs.previews?.first?.url
             ))
         }
         return trackItems
@@ -600,7 +601,8 @@ public enum AppleMusicParsing {
             appleMusicUrl: attrs.url ?? "https://music.apple.com/\(storefront)/\(type.rawValue)/\(resource.id)",
             genre: attrs.genreNames?.first,
             tracks: trackItems,
-            isSingle: attrs.isSingle
+            isSingle: attrs.isSingle,
+            previewUrl: attrs.previews?.first?.url
         )
     }
 }

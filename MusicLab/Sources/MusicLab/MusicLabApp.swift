@@ -71,6 +71,7 @@ struct MusicLabApp: App {
                 }
             }
             .environmentObject(appState)
+            .environmentObject(appState.previewPlayer)
             .environment(\.accentOption, appState.accentOption)
             .tint(appState.accentOption.color)
             .onOpenURL { url in

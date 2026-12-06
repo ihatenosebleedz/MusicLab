@@ -2,6 +2,7 @@ import SwiftUI
 
 public struct ContentView: View {
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var previewPlayer: AudioPreviewPlayer
     @Environment(\.accentOption) private var accentOption
     
     public init() {}
@@ -30,27 +31,35 @@ public struct ContentView: View {
             }
             .tint(accentOption.color)
             
-            // Floating toast notification overlay
-            if let toast = appState.importFeedbackToast {
-                HStack(spacing: Spacing.sm) {
-                    Image(systemName: toastIcon)
-                        .foregroundStyle(toastColor)
-                    
-                    Text(toast)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
+            // Floating overlays stacked cleanly above the tab bar
+            VStack(spacing: Spacing.sm) {
+                if let toast = appState.importFeedbackToast {
+                    HStack(spacing: Spacing.sm) {
+                        Image(systemName: toastIcon)
+                            .foregroundStyle(toastColor)
+                        
+                        Text(toast)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                    }
+                    .padding(.horizontal, Spacing.lg)
+                    .padding(.vertical, Spacing.sm)
+                    .cardSurface(cornerRadius: CornerRadius.pill)
+                    .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .onTapGesture {
+                        appState.importFeedbackToast = nil
+                    }
+                    .accessibilityAddTraits(.isStaticText)
                 }
-                .padding(.horizontal, Spacing.lg)
-                .padding(.vertical, Spacing.sm)
-                .cardSurface(cornerRadius: CornerRadius.pill)
-                .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
-                .padding(.bottom, 64)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
-                .onTapGesture {
-                    appState.importFeedbackToast = nil
+
+                if let track = previewPlayer.currentTrack {
+                    MiniPreviewBar(track: track)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                .accessibilityAddTraits(.isStaticText)
             }
+            .padding(.bottom, 58)
+            .animation(.spring(response: 0.32, dampingFraction: 0.85), value: previewPlayer.currentTrack)
         }
         .sheet(item: $appState.artistPromptItem) { artist in
             NavigationStack {
@@ -63,8 +72,15 @@ public struct ContentView: View {
                         }
                     }
             }
+            .environmentObject(previewPlayer)
             .environment(\.accentOption, accentOption)
             .tint(accentOption.color)
+        }
+        .onChange(of: previewPlayer.lastErrorMessage) { _, message in
+            if let message {
+                appState.showToast(message, kind: .error)
+                previewPlayer.lastErrorMessage = nil
+            }
         }
         .sensoryFeedback(trigger: appState.importFeedbackToast) { _, newValue in
             guard newValue != nil else { return nil }

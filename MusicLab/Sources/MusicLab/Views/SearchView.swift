@@ -309,38 +309,51 @@ private struct SearchResultRow: View {
             Spacer()
             
             if item.type != .artist {
-                let existingJob = appState.job(forAppleMusicUrl: item.appleMusicUrl)
-                if let existingJob, existingJob.state.isActive {
-                    Button {
-                        appState.selectedTab = .queue
-                    } label: {
-                        ProgressView()
-                            .controlSize(.small)
-                            .tint(accentOption.color)
+                HStack(spacing: Spacing.sm) {
+                    if item.type == .song, let previewUrl = item.previewUrl {
+                        PreviewPlayButton(
+                            id: item.id,
+                            title: item.title,
+                            artistName: item.artistName,
+                            artworkUrl: item.artworkUrl,
+                            previewUrl: previewUrl,
+                            size: 30
+                        )
                     }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Downloading \(item.title) — view in queue")
-                } else if let existingJob, existingJob.state == .completed {
-                    Button {
-                        appState.selectedTab = .queue
-                    } label: {
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.title2)
-                            .foregroundStyle(Theme.success)
+
+                    let existingJob = appState.job(forAppleMusicUrl: item.appleMusicUrl)
+                    if let existingJob, existingJob.state.isActive {
+                        Button {
+                            appState.selectedTab = .queue
+                        } label: {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(accentOption.color)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Downloading \(item.title) — view in queue")
+                    } else if let existingJob, existingJob.state == .completed {
+                        Button {
+                            appState.selectedTab = .queue
+                        } label: {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.title2)
+                                .foregroundStyle(Theme.success)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Downloaded \(item.title) — view in queue")
+                    } else {
+                        Button {
+                            appState.submitImport(item: item)
+                        } label: {
+                            Image(systemName: "arrow.down.circle")
+                                .font(.title2)
+                                .foregroundStyle(accentOption.color)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(appState.isSubmitting)
+                        .accessibilityLabel("Download \(item.title)")
                     }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Downloaded \(item.title) — view in queue")
-                } else {
-                    Button {
-                        appState.submitImport(item: item)
-                    } label: {
-                        Image(systemName: "arrow.down.circle")
-                            .font(.title2)
-                            .foregroundStyle(accentOption.color)
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(appState.isSubmitting)
-                    .accessibilityLabel("Download \(item.title)")
                 }
             }
         }

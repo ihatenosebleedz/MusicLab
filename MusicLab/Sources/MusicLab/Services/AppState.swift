@@ -218,6 +218,7 @@ public final class AppState: ObservableObject {
     }
     
     public let authService = AppleMusicAuthService.shared
+    public let previewPlayer = AudioPreviewPlayer()
     internal let musicClient = AppleMusicClient()
     private let backendClient = BackendClient()
     
@@ -1270,6 +1271,7 @@ public final class AppState: ObservableObject {
         #if os(iOS)
         endBackgroundPollTask()
         #endif
+        previewPlayer.stop()
 
         keychain.delete()
         serverConfig.bearerToken = ""

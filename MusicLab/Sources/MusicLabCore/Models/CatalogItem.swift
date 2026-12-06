@@ -35,6 +35,7 @@ public struct TrackItem: Identifiable, Codable, Hashable, Sendable {
     public let durationSeconds: Int
     public let isExplicit: Bool
     public let appleMusicUrl: String?
+    public let previewUrl: String?
     
     public init(
         id: String = UUID().uuidString,
@@ -43,7 +44,8 @@ public struct TrackItem: Identifiable, Codable, Hashable, Sendable {
         artistName: String,
         durationSeconds: Int,
         isExplicit: Bool = false,
-        appleMusicUrl: String? = nil
+        appleMusicUrl: String? = nil,
+        previewUrl: String? = nil
     ) {
         self.id = id
         self.trackNumber = trackNumber
@@ -52,6 +54,7 @@ public struct TrackItem: Identifiable, Codable, Hashable, Sendable {
         self.durationSeconds = durationSeconds
         self.isExplicit = isExplicit
         self.appleMusicUrl = appleMusicUrl
+        self.previewUrl = previewUrl
     }
     
     public var formattedDuration: String {
@@ -76,6 +79,7 @@ public struct CatalogItem: Identifiable, Codable, Hashable, Sendable {
     /// `true` when Apple flags the release as a single. `nil` when unknown
     /// (playlists, artists, library items, or older payloads without the field).
     public let isSingle: Bool?
+    public let previewUrl: String?
     
     public init(
         id: String = UUID().uuidString,
@@ -89,7 +93,8 @@ public struct CatalogItem: Identifiable, Codable, Hashable, Sendable {
         appleMusicUrl: String,
         genre: String? = nil,
         tracks: [TrackItem] = [],
-        isSingle: Bool? = nil
+        isSingle: Bool? = nil,
+        previewUrl: String? = nil
     ) {
         self.id = id
         self.type = type
@@ -103,5 +108,6 @@ public struct CatalogItem: Identifiable, Codable, Hashable, Sendable {
         self.genre = genre
         self.tracks = tracks
         self.isSingle = isSingle
+        self.previewUrl = previewUrl
     }
 }

@@ -295,7 +295,7 @@ public struct SettingsView: View {
                         AppLogoView(size: 54)
                         
                         VStack(alignment: .leading, spacing: 2) {
-                            let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.1.0"
+                            let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.2.0"
                             Text("MusicLab")
                                 .font(.headline.weight(.bold))
                                 .foregroundStyle(Theme.textPrimary)
