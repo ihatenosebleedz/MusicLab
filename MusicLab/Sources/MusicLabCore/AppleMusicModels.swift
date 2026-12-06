@@ -36,6 +36,7 @@ public struct AMPreview: Codable, Sendable {
 public struct AMAttributes: Codable, Sendable {
     public let name: String
     public let artistName: String?
+    public let curatorName: String?
     public let albumName: String?
     public let releaseDate: String?
     public let artwork: AMArtwork?
@@ -52,6 +53,7 @@ public struct AMAttributes: Codable, Sendable {
     public init(
         name: String,
         artistName: String? = nil,
+        curatorName: String? = nil,
         albumName: String? = nil,
         releaseDate: String? = nil,
         artwork: AMArtwork? = nil,
@@ -67,6 +69,7 @@ public struct AMAttributes: Codable, Sendable {
     ) {
         self.name = name
         self.artistName = artistName
+        self.curatorName = curatorName
         self.albumName = albumName
         self.releaseDate = releaseDate
         self.artwork = artwork

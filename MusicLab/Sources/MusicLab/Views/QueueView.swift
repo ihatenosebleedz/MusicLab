@@ -85,18 +85,33 @@ public struct QueueView: View {
                         }
 
                         ForEach(filteredJobs) { job in
+                            let meta = appState.displayMetadata(for: job)
                             NavigationLink(destination: JobDetailView(job: job)) {
                                 VStack(alignment: .leading, spacing: Spacing.sm) {
-                                    HStack(alignment: .top) {
+                                    HStack(alignment: .center, spacing: Spacing.md) {
+                                        CatalogArtworkView(
+                                            artworkUrl: meta.artworkUrl,
+                                            fallbackIcon: job.iconName,
+                                            size: 46,
+                                            cornerRadius: CornerRadius.sm
+                                        )
+
                                         VStack(alignment: .leading, spacing: 2) {
-                                            Text(job.name)
+                                            Text(meta.title)
                                                 .font(.headline)
                                                 .foregroundStyle(Theme.textPrimary)
                                                 .lineLimit(1)
                                             
-                                            Text(job.type.capitalized)
-                                                .font(.caption2.weight(.bold))
-                                                .foregroundStyle(Theme.textSecondary)
+                                            HStack(spacing: Spacing.xs) {
+                                                if let artistName = meta.artistName {
+                                                    Text(artistName)
+                                                        .lineLimit(1)
+                                                    Text("•")
+                                                }
+                                                Text(job.type.capitalized)
+                                            }
+                                            .font(.caption)
+                                            .foregroundStyle(Theme.textSecondary)
                                         }
                                         
                                         Spacer()
@@ -125,6 +140,9 @@ public struct QueueView: View {
                                     }
                                 }
                                 .padding(.vertical, Spacing.xs)
+                            }
+                            .task(id: job.id) {
+                                await appState.resolveMetadataIfNeeded(for: job)
                             }
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 if job.state.isActive {

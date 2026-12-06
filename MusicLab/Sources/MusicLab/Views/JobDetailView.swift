@@ -25,21 +25,49 @@ public struct JobDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.lg) {
                 // Header Card
+                let meta = appState.displayMetadata(for: job)
                 MusicCard {
-                    HStack(alignment: .top) {
+                    HStack(alignment: .top, spacing: Spacing.md) {
+                        CatalogArtworkView(
+                            artworkUrl: meta.artworkUrl,
+                            fallbackIcon: job.iconName,
+                            size: 92,
+                            cornerRadius: CornerRadius.md
+                        )
+                        .shadow(color: Color.black.opacity(0.14), radius: 8, y: 4)
+
                         VStack(alignment: .leading, spacing: Spacing.xs) {
-                            Text(job.name)
-                                .font(.title3.weight(.bold))
-                                .foregroundStyle(Theme.textPrimary)
-                            
-                            Text(job.type.capitalized)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(Theme.textSecondary)
+                            HStack(alignment: .top, spacing: Spacing.xs) {
+                                Text(meta.title)
+                                    .font(.title3.weight(.bold))
+                                    .foregroundStyle(Theme.textPrimary)
+                                    .lineLimit(2)
+
+                                Spacer(minLength: Spacing.xs)
+
+                                StatusBadgeView(state: job.state)
+                            }
+
+                            if let artistName = meta.artistName {
+                                Text(artistName)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(Theme.textSecondary)
+                                    .lineLimit(2)
+                            }
+
+                            HStack(spacing: Spacing.xs) {
+                                Text(job.type.capitalized)
+                                if let albumName = meta.albumName,
+                                   job.type == "song",
+                                   albumName.caseInsensitiveCompare(meta.title) != .orderedSame {
+                                    Text("•")
+                                    Text(albumName)
+                                        .lineLimit(1)
+                                }
+                            }
+                            .font(.caption)
+                            .foregroundStyle(Theme.textTertiary)
                         }
-                        
-                        Spacer()
-                        
-                        StatusBadgeView(state: job.state)
                     }
                     
                     if job.state.isActive && (job.progressPercent != nil || job.speedText != nil) {
@@ -268,6 +296,9 @@ public struct JobDetailView: View {
         .background(Theme.background)
         .navigationTitle("Job Details")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: job.id) {
+            await appState.resolveMetadataIfNeeded(for: job)
+        }
     }
     
     private func loadLogs() async {

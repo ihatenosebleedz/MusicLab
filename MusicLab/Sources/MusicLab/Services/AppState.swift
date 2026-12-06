@@ -32,6 +32,25 @@ public struct PendingSearchRequest: Identifiable, Equatable, Sendable {
     }
 }
 
+public struct JobDisplayMetadata: Sendable, Equatable {
+    public let title: String
+    public let artistName: String?
+    public let albumName: String?
+    public let artworkUrl: String?
+
+    public init(
+        title: String,
+        artistName: String? = nil,
+        albumName: String? = nil,
+        artworkUrl: String? = nil
+    ) {
+        self.title = title
+        self.artistName = artistName
+        self.albumName = albumName
+        self.artworkUrl = artworkUrl
+    }
+}
+
 public enum AppTab: Int, CaseIterable, Identifiable {
     case search = 0
     case queue = 1
@@ -153,6 +172,9 @@ public final class AppState: ObservableObject {
     private var notifiedJobIds: Set<String> = []
     private var trackedActiveJobIds: Set<String> = []
     private var previousJobStates: [String: JobState] = [:]
+    @Published public private(set) var resolvedJobMetadata: [String: JobDisplayMetadata] = [:]
+    private var resolvingJobMetadataIds: Set<String> = []
+    private var failedJobMetadataIds: Set<String> = []
     #if canImport(UserNotifications)
     private let notificationDelegate = NotificationCenterDelegate()
     #endif
@@ -788,6 +810,51 @@ public final class AppState: ObservableObject {
         jobs.filter { $0.state.isActive }.count
     }
 
+    public func displayMetadata(for job: Job) -> JobDisplayMetadata {
+        let cached = resolvedJobMetadata[job.id]
+        let title = nonEmptyTrimmed(cached?.title) ?? job.displayTitle
+        let artistName = nonEmptyTrimmed(job.artistName)
+            ?? nonEmptyTrimmed(cached?.artistName)
+            ?? job.resolvedArtistName
+        let albumName = nonEmptyTrimmed(cached?.albumName) ?? job.resolvedAlbumName
+        let artworkUrl = nonEmptyTrimmed(job.artworkUrl) ?? nonEmptyTrimmed(cached?.artworkUrl)
+        return JobDisplayMetadata(
+            title: title,
+            artistName: artistName,
+            albumName: albumName,
+            artworkUrl: artworkUrl
+        )
+    }
+
+    public func resolveMetadataIfNeeded(for job: Job) async {
+        let cached = resolvedJobMetadata[job.id]
+        let hasArtwork = (nonEmptyTrimmed(job.artworkUrl) ?? nonEmptyTrimmed(cached?.artworkUrl)) != nil
+        let hasCanonicalArtist = (nonEmptyTrimmed(job.artistName) ?? nonEmptyTrimmed(cached?.artistName)) != nil
+        guard !(hasArtwork && hasCanonicalArtist) else { return }
+        guard !resolvingJobMetadataIds.contains(job.id),
+              !failedJobMetadataIds.contains(job.id) else {
+            return
+        }
+
+        resolvingJobMetadataIds.insert(job.id)
+        defer { resolvingJobMetadataIds.remove(job.id) }
+
+        #if !os(Linux)
+        if let item = try? await musicClient.fetchCatalogMetadata(forAppleMusicUrl: job.url) {
+            cacheRawMetadata(
+                title: item.title,
+                artistName: item.artistName,
+                albumName: item.albumName,
+                artworkUrl: item.artworkUrl,
+                forJobId: job.id
+            )
+            return
+        }
+        #endif
+
+        failedJobMetadataIds.insert(job.id)
+    }
+
     /// Returns the most recent job matching an Apple Music URL (by parsed
     /// resource type + ID, or by exact trimmed URL), ignoring dismissed jobs.
     public func job(forAppleMusicUrl url: String) -> Job? {
@@ -809,7 +876,39 @@ public final class AppState: ObservableObject {
             && !serverConfig.bearerToken.isEmpty
     }
 
-    private func submitSingleJob(appleMusicUrl: String, name: String, toastMessage: String) async {
+    private func nonEmptyTrimmed(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed
+    }
+
+    private func cacheRawMetadata(
+        title: String?,
+        artistName: String?,
+        albumName: String? = nil,
+        artworkUrl: String?,
+        forJobId jobId: String
+    ) {
+        let existing = resolvedJobMetadata[jobId]
+        guard let mergedTitle = nonEmptyTrimmed(title) ?? existing?.title else { return }
+        resolvedJobMetadata[jobId] = JobDisplayMetadata(
+            title: mergedTitle,
+            artistName: nonEmptyTrimmed(artistName) ?? existing?.artistName,
+            albumName: nonEmptyTrimmed(albumName) ?? existing?.albumName,
+            artworkUrl: nonEmptyTrimmed(artworkUrl) ?? existing?.artworkUrl
+        )
+    }
+
+    private func submitSingleJob(
+        appleMusicUrl: String,
+        name: String,
+        title: String? = nil,
+        artistName: String? = nil,
+        albumName: String? = nil,
+        artworkUrl: String? = nil,
+        toastMessage: String
+    ) async {
         if !isServerOnline {
             _ = await checkServerConnection()
         }
@@ -824,7 +923,16 @@ public final class AppState: ObservableObject {
                 token: serverConfig.bearerToken,
                 appleMusicUrl: appleMusicUrl,
                 name: name,
+                artistName: nonEmptyTrimmed(artistName),
+                artworkUrl: nonEmptyTrimmed(artworkUrl),
                 destinationId: effectiveSubmissionDestinationId
+            )
+            cacheRawMetadata(
+                title: title,
+                artistName: artistName,
+                albumName: albumName,
+                artworkUrl: artworkUrl,
+                forJobId: created.id
             )
             trackSubmittedJob(id: created.id)
             await refreshJobsFromBackend()
@@ -848,6 +956,10 @@ public final class AppState: ObservableObject {
             await self.submitSingleJob(
                 appleMusicUrl: item.appleMusicUrl,
                 name: "\(item.artistName) — \(item.title)",
+                title: item.title,
+                artistName: item.artistName,
+                albumName: item.albumName,
+                artworkUrl: item.artworkUrl,
                 toastMessage: "Submitted '\(item.title)' to the server"
             )
         }
@@ -871,12 +983,19 @@ public final class AppState: ObservableObject {
             return
         }
         let url = trackDownloadUrl(for: track, in: parent)
+        let resolvedArtist = nonEmptyTrimmed(track.artistName) ?? nonEmptyTrimmed(parent.artistName) ?? ""
+        let resolvedArtwork = parent.type == .album ? parent.artworkUrl : nil
+        let resolvedAlbum = parent.type == .album ? parent.title : nil
         submittingTrackIds.insert(track.id)
         Task {
             defer { self.submittingTrackIds.remove(track.id) }
             await self.submitSingleJob(
                 appleMusicUrl: url,
-                name: "\(track.artistName) — \(track.title)",
+                name: "\(resolvedArtist) — \(track.title)",
+                title: track.title,
+                artistName: resolvedArtist,
+                albumName: resolvedAlbum,
+                artworkUrl: resolvedArtwork,
                 toastMessage: "Submitted '\(track.title)' to the server"
             )
         }
@@ -899,7 +1018,16 @@ public final class AppState: ObservableObject {
                         token: serverConfig.bearerToken,
                         appleMusicUrl: item.appleMusicUrl,
                         name: "\(item.artistName) — \(item.title)",
+                        artistName: self.nonEmptyTrimmed(item.artistName),
+                        artworkUrl: self.nonEmptyTrimmed(item.artworkUrl),
                         destinationId: effectiveSubmissionDestinationId
+                    )
+                    self.cacheRawMetadata(
+                        title: item.title,
+                        artistName: item.artistName,
+                        albumName: item.albumName,
+                        artworkUrl: item.artworkUrl,
+                        forJobId: created.id
                     )
                     self.trackSubmittedJob(id: created.id)
                     queuedCount += 1
@@ -947,13 +1075,35 @@ public final class AppState: ObservableObject {
                     return
                 }
                 await self.ensureNotificationAuthorizationIfNeeded()
+                let resolvedCatalog = try? await self.musicClient.fetchCatalogMetadata(
+                    forAppleMusicUrl: parsed.originalURL.absoluteString
+                )
+                let cleanArtist = self.nonEmptyTrimmed(resolvedCatalog?.artistName)
+                let cleanTitle = self.nonEmptyTrimmed(resolvedCatalog?.title)
+                let cleanArtwork = self.nonEmptyTrimmed(resolvedCatalog?.artworkUrl)
+                let cleanAlbum = self.nonEmptyTrimmed(resolvedCatalog?.albumName)
+                let submittedName: String
+                if let cleanTitle {
+                    submittedName = cleanArtist.map { "\($0) — \(cleanTitle)" } ?? cleanTitle
+                } else {
+                    submittedName = itemName
+                }
                 do {
                     let created = try await backendClient.submitJob(
                         baseUrl: serverConfig.backendUrl,
                         token: serverConfig.bearerToken,
                         appleMusicUrl: parsed.originalURL.absoluteString,
-                        name: itemName,
+                        name: submittedName,
+                        artistName: cleanArtist,
+                        artworkUrl: cleanArtwork,
                         destinationId: effectiveSubmissionDestinationId
+                    )
+                    self.cacheRawMetadata(
+                        title: cleanTitle,
+                        artistName: cleanArtist,
+                        albumName: cleanAlbum,
+                        artworkUrl: cleanArtwork,
+                        forJobId: created.id
                     )
                     self.trackSubmittedJob(id: created.id)
                     await self.refreshJobsFromBackend()
@@ -1135,6 +1285,7 @@ public final class AppState: ObservableObject {
             showToast("Server's offline — can't retry right now", kind: .info)
             return
         }
+        let meta = displayMetadata(for: job)
         Task {
             await self.ensureNotificationAuthorizationIfNeeded()
             do {
@@ -1143,7 +1294,16 @@ public final class AppState: ObservableObject {
                     token: serverConfig.bearerToken,
                     appleMusicUrl: job.url,
                     name: job.name,
+                    artistName: meta.artistName,
+                    artworkUrl: meta.artworkUrl,
                     destinationId: effectiveSubmissionDestinationId
+                )
+                self.cacheRawMetadata(
+                    title: meta.title,
+                    artistName: meta.artistName,
+                    albumName: meta.albumName,
+                    artworkUrl: meta.artworkUrl,
+                    forJobId: created.id
                 )
                 self.trackSubmittedJob(id: created.id)
                 await self.refreshJobsFromBackend()
@@ -1279,6 +1439,9 @@ public final class AppState: ObservableObject {
 
         jobs = []
         previousJobStates = [:]
+        resolvedJobMetadata = [:]
+        resolvingJobMetadataIds = []
+        failedJobMetadataIds = []
         destinations = []
         selectedDestinationId = nil
         dismissedJobIds = []
@@ -1419,11 +1582,14 @@ public final class AppState: ObservableObject {
             
             // Map summaries to Job models
             let serverJobs = summaries.map { s in
-                Job(
+                let cached = self.resolvedJobMetadata[s.id]
+                return Job(
                     id: s.id,
                     type: s.type,
                     url: s.url,
                     name: s.name,
+                    artistName: self.nonEmptyTrimmed(s.artistName) ?? self.nonEmptyTrimmed(cached?.artistName),
+                    artworkUrl: self.nonEmptyTrimmed(s.artworkUrl) ?? self.nonEmptyTrimmed(cached?.artworkUrl),
                     state: JobState(rawValue: s.state) ?? .queued,
                     stage: s.stage.flatMap { JobStage(rawValue: $0) },
                     progressHint: sanitizeProgressHint(s.progressHint),

@@ -221,6 +221,32 @@ test('user login, bad credentials, session isolation, and scoped queue cleanup',
     })).json()).jobs;
     assert.deepEqual(bryonAfterClear.map((j) => j.id), ['job-bryon-1']);
 
+    // Submitting a job with artistName and artworkUrl persists and returns both in /jobs
+    const metaSubmitRes = await fetch(`${base}/jobs`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${bryonAuth.token}`
+      },
+      body: JSON.stringify({
+        url: 'https://music.apple.com/us/album/gnx/1781290351',
+        name: 'Kendrick Lamar — GNX',
+        artistName: 'Kendrick Lamar',
+        artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/gnx/600x600bb.jpg'
+      })
+    });
+    assert.equal(metaSubmitRes.status, 201);
+    const metaCreated = await metaSubmitRes.json();
+    assert.equal(metaCreated.artistName, 'Kendrick Lamar');
+    assert.equal(metaCreated.artworkUrl, 'https://is1-ssl.mzstatic.com/image/thumb/gnx/600x600bb.jpg');
+
+    const bryonListAfterMeta = (await (await fetch(`${base}/jobs`, {
+      headers: { Authorization: `Bearer ${bryonAuth.token}` }
+    })).json()).jobs;
+    const foundMetaJob = bryonListAfterMeta.find((j) => j.id === metaCreated.id);
+    assert.equal(foundMetaJob?.artistName, 'Kendrick Lamar');
+    assert.equal(foundMetaJob?.artworkUrl, 'https://is1-ssl.mzstatic.com/image/thumb/gnx/600x600bb.jpg');
+
     // Logout invalidates token
     const logoutRes = await fetch(`${base}/auth/logout`, {
       method: 'POST',

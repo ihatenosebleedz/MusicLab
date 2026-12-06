@@ -27,6 +27,8 @@ public struct BackendJobSummary: Codable, Identifiable, Sendable {
     public let type: String
     public let url: String
     public let name: String
+    public let artistName: String?
+    public let artworkUrl: String?
     public let state: String
     public let stage: String?
     public let progressHint: String?
@@ -64,6 +66,8 @@ public struct BackendJobDetail: Codable, Identifiable, Sendable {
     public let type: String
     public let url: String
     public let name: String
+    public let artistName: String?
+    public let artworkUrl: String?
     public let state: String
     public let stage: String?
     public let progressHint: String?
@@ -86,11 +90,21 @@ public struct BackendJobDetail: Codable, Identifiable, Sendable {
 public struct JobSubmissionRequest: Codable, Sendable {
     public let url: String
     public let name: String?
+    public let artistName: String?
+    public let artworkUrl: String?
     public let destinationId: String?
 
-    public init(url: String, name: String? = nil, destinationId: String? = nil) {
+    public init(
+        url: String,
+        name: String? = nil,
+        artistName: String? = nil,
+        artworkUrl: String? = nil,
+        destinationId: String? = nil
+    ) {
         self.url = url
         self.name = name
+        self.artistName = artistName
+        self.artworkUrl = artworkUrl
         self.destinationId = destinationId
     }
 }

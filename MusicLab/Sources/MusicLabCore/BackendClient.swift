@@ -139,7 +139,15 @@ public actor BackendClient {
         }
     }
     
-    public func submitJob(baseUrl: String, token: String, appleMusicUrl: String, name: String? = nil, destinationId: String? = nil) async throws -> BackendJobDetail {
+    public func submitJob(
+        baseUrl: String,
+        token: String,
+        appleMusicUrl: String,
+        name: String? = nil,
+        artistName: String? = nil,
+        artworkUrl: String? = nil,
+        destinationId: String? = nil
+    ) async throws -> BackendJobDetail {
         let cleanBase = normalizedBase(baseUrl)
         guard !cleanBase.isEmpty, let url = URL(string: "\(cleanBase)/jobs") else {
             throw BackendClientError.invalidURL
@@ -151,7 +159,13 @@ public actor BackendClient {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.timeoutInterval = 10.0
         
-        let body = JobSubmissionRequest(url: appleMusicUrl, name: name, destinationId: destinationId)
+        let body = JobSubmissionRequest(
+            url: appleMusicUrl,
+            name: name,
+            artistName: artistName,
+            artworkUrl: artworkUrl,
+            destinationId: destinationId
+        )
         request.httpBody = try JSONEncoder().encode(body)
         
         let (data, response) = try await session.data(for: request)

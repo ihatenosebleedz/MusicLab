@@ -92,6 +92,12 @@ if (!columnExists('jobs', 'speed_text')) {
 if (!columnExists('jobs', 'owner_user_id')) {
   db.exec('ALTER TABLE jobs ADD COLUMN owner_user_id TEXT');
 }
+if (!columnExists('jobs', 'artist_name')) {
+  db.exec('ALTER TABLE jobs ADD COLUMN artist_name TEXT');
+}
+if (!columnExists('jobs', 'artwork_url')) {
+  db.exec('ALTER TABLE jobs ADD COLUMN artwork_url TEXT');
+}
 db.exec('CREATE INDEX IF NOT EXISTS idx_jobs_owner ON jobs(owner_user_id, created_at DESC);');
 
 // ── Auth tables (users & sessions) ───────────────────────────────────────────
@@ -242,13 +248,16 @@ if (!tableExists('monitor_check_log')) {
 
 const stmts = {
   insertJob: db.prepare(`
-    INSERT INTO jobs (id, type, url, name, state, stage, progress_hint,
+    INSERT INTO jobs (id, type, url, name, artist_name, artwork_url, state, stage, progress_hint,
                       destination_id, destination_path, owner_user_id, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `),
 
   updateJob: db.prepare(`
     UPDATE jobs SET
+      name              = ?,
+      artist_name       = ?,
+      artwork_url       = ?,
       state             = ?,
       stage             = ?,
       progress_hint     = ?,
@@ -375,6 +384,8 @@ export function insertJob(job) {
     job.type,
     job.url,
     job.name,
+    job.artist_name ?? null,
+    job.artwork_url ?? null,
     job.state,
     job.stage,
     job.progress_hint,
@@ -392,6 +403,9 @@ export function updateJob(id, fields) {
   if (!existing) throw new Error(`Job ${id} not found`);
 
   stmts.updateJob.run(
+    fields.name               ?? existing.name,
+    fields.artist_name        ?? existing.artist_name,
+    fields.artwork_url        ?? existing.artwork_url,
     fields.state              ?? existing.state,
     fields.stage              ?? existing.stage,
     fields.progress_hint      ?? existing.progress_hint,
@@ -854,6 +868,8 @@ function hydrateJob(row) {
     type:         row.type,
     url:          row.url,
     name:         row.name,
+    artistName:   row.artist_name ?? null,
+    artworkUrl:   row.artwork_url ?? null,
     state:        row.state,
     stage:        row.stage,
     progressHint: row.progress_hint,
@@ -889,6 +905,8 @@ function hydrateJobSummary(row) {
     type:             row.type,
     url:              row.url,
     name:             row.name,
+    artistName:       row.artist_name ?? null,
+    artworkUrl:       row.artwork_url ?? null,
     state:            row.state,
     stage:            row.stage,
     progressHint:     row.progress_hint,

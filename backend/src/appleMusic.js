@@ -80,3 +80,57 @@ export async function fetchPlaylistTracks(storefront, playlistId, options = {}) 
 export function songUrl(storefront, songId) {
   return `https://music.apple.com/${storefront}/song/${songId}`;
 }
+
+const CATALOG_PLURAL_TYPES = {
+  song: 'songs',
+  album: 'albums',
+  playlist: 'playlists',
+  artist: 'artists',
+};
+
+/**
+ * Fetch lightweight catalog metadata (title, artist/curator name, 600x600 artwork URL)
+ * for a parsed Apple Music catalog item.
+ *
+ * @param {{ storefront: string, type: string, id: string }} parsed
+ * @param {{ token?: string, fetchImpl?: typeof fetch }} [options]
+ * @returns {Promise<{ title: string | null, artistName: string | null, artworkUrl: string | null } | null>}
+ */
+export async function fetchCatalogMetadata(parsed, options = {}) {
+  const apiType = CATALOG_PLURAL_TYPES[parsed?.type];
+  if (!apiType || !parsed?.storefront || !parsed?.id) return null;
+  if (parsed.type === 'playlist' && String(parsed.id).startsWith('p.')) return null;
+
+  const fetchImpl = options.fetchImpl || fetch;
+  const token = options.token || await getAnonymousAmpToken();
+  const sf = encodeURIComponent(parsed.storefront);
+  const id = encodeURIComponent(parsed.id);
+
+  const res = await fetchImpl(`${AMP_BASE}/v1/catalog/${sf}/${apiType}/${id}?l=en-US`, {
+    headers: ampHeaders(token),
+    signal: AbortSignal.timeout(6000)
+  });
+  if (!res.ok) return null;
+
+  const body = await res.json();
+  const attrs = body?.data?.[0]?.attributes;
+  if (!attrs) return null;
+
+  const title = typeof attrs.name === 'string' && attrs.name.trim() ? attrs.name.trim() : null;
+  let artistName = null;
+  if (parsed.type === 'playlist') {
+    artistName = attrs.curatorName || attrs.artistName || null;
+  } else if (parsed.type === 'artist') {
+    artistName = attrs.artistName || attrs.name || null;
+  } else {
+    artistName = attrs.artistName || null;
+  }
+  artistName = typeof artistName === 'string' && artistName.trim() ? artistName.trim() : null;
+
+  const rawArtwork = attrs.artwork?.url;
+  const artworkUrl = typeof rawArtwork === 'string' && rawArtwork.trim()
+    ? rawArtwork.replace('{w}', '600').replace('{h}', '600').replace('{f}', 'jpg')
+    : null;
+
+  return { title, artistName, artworkUrl };
+}

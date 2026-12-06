@@ -131,6 +131,8 @@ public struct Job: Identifiable, Codable, Hashable, Sendable {
     public let type: String
     public let url: String
     public let name: String
+    public var artistName: String?
+    public var artworkUrl: String?
     public var state: JobState
     public var stage: JobStage?
     public var progressHint: String?
@@ -155,6 +157,8 @@ public struct Job: Identifiable, Codable, Hashable, Sendable {
         type: String,
         url: String,
         name: String,
+        artistName: String? = nil,
+        artworkUrl: String? = nil,
         state: JobState,
         stage: JobStage? = nil,
         progressHint: String? = nil,
@@ -178,6 +182,8 @@ public struct Job: Identifiable, Codable, Hashable, Sendable {
         self.type = type
         self.url = url
         self.name = name
+        self.artistName = artistName
+        self.artworkUrl = artworkUrl
         self.state = state
         self.stage = stage
         self.progressHint = progressHint
@@ -213,5 +219,66 @@ extension Job {
         let rem = eta % 60
         if m < 60 { return rem == 0 ? "\(m)m left" : "\(m)m \(rem)s left" }
         return "\(m / 60)h \(m % 60)m left"
+    }
+
+    /// SF Symbol matching the catalog item type of this job.
+    public var iconName: String {
+        switch type.lowercased() {
+        case "song": return "music.note"
+        case "album": return "square.stack"
+        case "playlist": return "music.note.list"
+        case "artist": return "person.crop.circle"
+        default: return "music.note"
+        }
+    }
+
+    /// Splits `"Artist — Title"` job names cleanly when no separate metadata is stored.
+    private var splitArtistAndTitle: (artist: String, title: String)? {
+        let parts = name.components(separatedBy: " \u{2014} ")
+        guard parts.count >= 2 else { return nil }
+        let artist = parts[0].trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = parts.dropFirst().joined(separator: " \u{2014} ").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !artist.isEmpty, !title.isEmpty else { return nil }
+        return (artist, title)
+    }
+
+    /// Best-available display title (omits redundant `"Artist — "` prefix when artist is shown separately).
+    public var displayTitle: String {
+        if let split = splitArtistAndTitle {
+            return split.title
+        }
+        return name
+    }
+
+    /// Best-available artist/curator name from stored metadata, completed tracks, or `"Artist — Title"` name formatting.
+    public var resolvedArtistName: String? {
+        if let explicit = artistName?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+            return explicit
+        }
+
+        let trackArtists = addedTracks
+            .map { $0.artist.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if !trackArtists.isEmpty {
+            let unique = Set(trackArtists)
+            if unique.count == 1 || type != "playlist" {
+                return trackArtists[0]
+            }
+            return "Various Artists"
+        }
+
+        if let split = splitArtistAndTitle {
+            return split.artist
+        }
+
+        return nil
+    }
+
+    /// Best-available album name inferred from completed tracks when stored.
+    public var resolvedAlbumName: String? {
+        let albums = addedTracks
+            .map { $0.album.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return albums.first
     }
 }

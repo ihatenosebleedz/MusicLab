@@ -5,15 +5,37 @@
 import { Router } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { parseAppleMusicUrl } from './urlParser.js';
-import { insertJob, getJob, getActiveJobByUrl, listJobs, deleteFinishedJobs, deleteJobById } from './db.js';
+import { insertJob, updateJob, getJob, getActiveJobByUrl, listJobs, deleteFinishedJobs, deleteJobById } from './db.js';
 import { enqueueJob, cancelJob } from './jobRunner.js';
 import { resolveDestination, isAdminAuth } from './destinations.js';
+import { fetchCatalogMetadata } from './appleMusic.js';
 
 export const jobsRouter = Router();
 
+function cleanOptionalText(value, maxLen = 256) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed.slice(0, maxLen) : null;
+}
+
+function cleanArtworkUrl(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 1024) return null;
+  if (!trimmed.startsWith('https://') && !trimmed.startsWith('http://')) return null;
+  return trimmed;
+}
+
+function isPlaceholderJobName(name, parsedType) {
+  if (!name) return true;
+  const trimmed = name.trim();
+  return trimmed.startsWith(`${parsedType} import (`) ||
+    trimmed.startsWith(`${parsedType.charAt(0).toUpperCase()}${parsedType.slice(1)}: `);
+}
+
 // POST /jobs — Submit import job
 jobsRouter.post('/', (req, res) => {
-  const { url, name, destinationId } = req.body || {};
+  const { url, name, artistName, artworkUrl, destinationId } = req.body || {};
   const ownerUserId = req.auth?.userId ?? null;
   const isAdmin = isAdminAuth(req.auth);
   const userDefaultDestinationId = req.auth?.user?.defaultDestinationId ?? null;
@@ -81,11 +103,16 @@ jobsRouter.post('/', (req, res) => {
 
   const id = uuidv4();
   const now = new Date().toISOString();
+  const cleanName = cleanOptionalText(name);
+  const cleanArtist = cleanOptionalText(artistName);
+  const cleanArt = cleanArtworkUrl(artworkUrl);
   const jobRecord = {
     id,
     type: parsed.type,
     url: parsed.cleanUrl,
-    name: name?.trim() || `${parsed.type} import (${parsed.id})`,
+    name: cleanName || `${parsed.type} import (${parsed.id})`,
+    artist_name: cleanArtist,
+    artwork_url: cleanArt,
     state: 'queued',
     stage: 'resolving',
     progress_hint: 'Job enqueued',
@@ -98,6 +125,24 @@ jobsRouter.post('/', (req, res) => {
 
   insertJob(jobRecord);
   enqueueJob(id);
+
+  // If the client omitted artist/artwork (e.g. Share Sheet URL import), enrich cleanly in the background.
+  if (!cleanArtist || !cleanArt) {
+    fetchCatalogMetadata(parsed)
+      .then((meta) => {
+        if (!meta) return;
+        const patch = {};
+        if (!cleanArtist && meta.artistName) patch.artist_name = meta.artistName;
+        if (!cleanArt && meta.artworkUrl) patch.artwork_url = meta.artworkUrl;
+        if (meta.title && isPlaceholderJobName(cleanName, parsed.type)) {
+          patch.name = meta.artistName ? `${meta.artistName} \u2014 ${meta.title}` : meta.title;
+        }
+        if (Object.keys(patch).length > 0) {
+          updateJob(id, patch);
+        }
+      })
+      .catch(() => {});
+  }
 
   const created = getJob(id, ownerUserId);
   return res.status(201).json(created);

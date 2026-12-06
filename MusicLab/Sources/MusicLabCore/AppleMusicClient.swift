@@ -368,6 +368,47 @@ public actor AppleMusicClient {
         return data
     }
     
+    // MARK: - Single URL Catalog Metadata Lookup
+
+    /// Fetches lightweight catalog metadata (title, artist/curator name, 600x600 artwork URL)
+    /// for any public Apple Music song, album, playlist, or artist URL.
+    public func fetchCatalogMetadata(forAppleMusicUrl urlString: String) async throws -> CatalogItem? {
+        let parsed = try AppleMusicURL.parse(urlString)
+        let resourceType = parsed.effectiveResourceType
+        let catalogType: CatalogType
+        switch resourceType {
+        case .song:
+            catalogType = .song
+        case .album:
+            catalogType = .album
+        case .playlist:
+            // Personal MusicKit library playlists (p.*) are not served by amp-api's public catalog.
+            guard !parsed.effectiveIdentifier.hasPrefix("p.") else { return nil }
+            catalogType = .playlist
+        case .artist:
+            catalogType = .artist
+        case .musicVideo:
+            return nil
+        }
+
+        var components = URLComponents(
+            string: "https://amp-api.music.apple.com/v1/catalog/\(parsed.storefront)/\(resourceType.apiCatalogType)/\(parsed.effectiveIdentifier)"
+        )
+        components?.queryItems = [URLQueryItem(name: "l", value: "en-US")]
+        guard let url = components?.url else {
+            throw AppleMusicURLError.invalidURL
+        }
+
+        let data = try await ampGet(url)
+        let response = try JSONDecoder().decode(AMLookupResponse.self, from: data)
+        guard let resource = response.data.first else { return nil }
+        return AppleMusicParsing.convertResourceToCatalogItem(
+            resource,
+            type: catalogType,
+            storefront: parsed.storefront
+        )
+    }
+
     // MARK: - Parsing Helpers
     
     nonisolated public func parseSearchResponse(_ data: Data) throws -> [CatalogItem] {
@@ -432,6 +473,10 @@ public struct AppleMusicClient: Sendable {
         storefront: String = "us",
         onProgress: (@Sendable (CatalogItem) async -> Void)? = nil
     ) async throws -> CatalogItem? {
+        throw URLError(.resourceUnavailable)
+    }
+
+    public func fetchCatalogMetadata(forAppleMusicUrl urlString: String) async throws -> CatalogItem? {
         throw URLError(.resourceUnavailable)
     }
 }
@@ -589,11 +634,21 @@ public enum AppleMusicParsing {
             startIndex: 1
         )
         
+        let resolvedArtistName: String
+        switch type {
+        case .artist:
+            resolvedArtistName = attrs.artistName ?? attrs.name
+        case .playlist:
+            resolvedArtistName = attrs.curatorName ?? attrs.artistName ?? "Apple Music"
+        case .album, .song:
+            resolvedArtistName = attrs.artistName ?? "Unknown Artist"
+        }
+
         return CatalogItem(
             id: resource.id,
             type: type,
             title: attrs.name,
-            artistName: type == .artist ? (attrs.artistName ?? attrs.name) : (attrs.artistName ?? "Unknown Artist"),
+            artistName: resolvedArtistName,
             albumName: attrs.albumName,
             releaseDate: attrs.releaseDate,
             artworkUrl: artworkUrl,

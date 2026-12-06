@@ -275,4 +275,65 @@ final class BackendDTOTests: XCTestCase {
         XCTAssertNil(response.available.job)
         XCTAssertNil(response.available.wrapper)
     }
+
+    func testJobMetadataSubmissionAndSummaryDecoding() throws {
+        let request = JobSubmissionRequest(
+            url: "https://music.apple.com/us/album/gnx/1781290351",
+            name: "Kendrick Lamar — GNX",
+            artistName: "Kendrick Lamar",
+            artworkUrl: "https://is1-ssl.mzstatic.com/image/thumb/cover/600x600bb.jpg",
+            destinationId: "bryon"
+        )
+        let encoded = try JSONEncoder().encode(request)
+        let dict = try JSONSerialization.jsonObject(with: encoded) as? [String: Any]
+        XCTAssertEqual(dict?["artistName"] as? String, "Kendrick Lamar")
+        XCTAssertEqual(dict?["artworkUrl"] as? String, "https://is1-ssl.mzstatic.com/image/thumb/cover/600x600bb.jpg")
+
+        let json = """
+        {
+          "jobs": [
+            {
+              "id": "job-art-1",
+              "type": "album",
+              "url": "https://music.apple.com/us/album/gnx/1781290351",
+              "name": "Kendrick Lamar — GNX",
+              "artistName": "Kendrick Lamar",
+              "artworkUrl": "https://is1-ssl.mzstatic.com/image/thumb/cover/600x600bb.jpg",
+              "state": "completed",
+              "createdAt": "2026-12-05T22:00:00.000Z",
+              "updatedAt": "2026-12-05T22:01:00.000Z"
+            }
+          ]
+        }
+        """.data(using: .utf8)!
+        let list = try JSONDecoder().decode(JobsListResponse.self, from: json)
+        XCTAssertEqual(list.jobs.first?.artistName, "Kendrick Lamar")
+        XCTAssertEqual(list.jobs.first?.artworkUrl, "https://is1-ssl.mzstatic.com/image/thumb/cover/600x600bb.jpg")
+    }
+
+    func testJobResolvedArtistTitleAndAlbumHelpers() {
+        let explicit = Job(
+            type: "album",
+            url: "https://music.apple.com/us/album/gnx/1781290351",
+            name: "Kendrick Lamar \u{2014} GNX",
+            artistName: "Kendrick Lamar",
+            artworkUrl: "https://example.com/art.jpg",
+            state: .completed
+        )
+        XCTAssertEqual(explicit.displayTitle, "GNX")
+        XCTAssertEqual(explicit.resolvedArtistName, "Kendrick Lamar")
+
+        let legacyFromTracks = Job(
+            type: "song",
+            url: "https://music.apple.com/us/song/1732646280",
+            name: "Song: 360",
+            state: .completed,
+            addedTracks: [
+                JobAddedTrack(title: "360", artist: "Charli xcx", album: "BRAT", path: "/music/360.flac")
+            ]
+        )
+        XCTAssertEqual(legacyFromTracks.displayTitle, "Song: 360")
+        XCTAssertEqual(legacyFromTracks.resolvedArtistName, "Charli xcx")
+        XCTAssertEqual(legacyFromTracks.resolvedAlbumName, "BRAT")
+    }
 }

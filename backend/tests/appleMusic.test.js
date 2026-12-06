@@ -8,7 +8,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchPlaylistTracks, songUrl } from '../src/appleMusic.js';
+import { fetchPlaylistTracks, songUrl, fetchCatalogMetadata } from '../src/appleMusic.js';
 import { resolvePlaylistSongs } from '../src/jobRunner.js';
 
 const TOKEN = 'test-token';
@@ -119,4 +119,60 @@ test('resolvePlaylistSongs returns null when the playlist has no tracks', async 
     { token: TOKEN, fetchImpl }
   );
   assert.equal(result, null);
+});
+
+test('fetchCatalogMetadata extracts album, song, and playlist curator metadata', async () => {
+  const fetchImpl = async (url) => {
+    if (url.includes('/albums/1781290351')) {
+      return jsonResponse({
+        data: [{
+          id: '1781290351',
+          attributes: {
+            name: 'GNX',
+            artistName: 'Kendrick Lamar',
+            artwork: { url: 'https://is1-ssl.mzstatic.com/art/{w}x{h}bb.{f}' }
+          }
+        }]
+      });
+    }
+    if (url.includes('/playlists/pl.123')) {
+      return jsonResponse({
+        data: [{
+          id: 'pl.123',
+          attributes: {
+            name: 'Today Hits',
+            curatorName: 'Apple Music Pop',
+            artwork: { url: 'https://is1-ssl.mzstatic.com/pl/{w}x{h}bb.jpg' }
+          }
+        }]
+      });
+    }
+    return jsonResponse({ data: [] }, { ok: false, status: 404 });
+  };
+
+  const album = await fetchCatalogMetadata(
+    { storefront: 'us', type: 'album', id: '1781290351' },
+    { token: TOKEN, fetchImpl }
+  );
+  assert.deepEqual(album, {
+    title: 'GNX',
+    artistName: 'Kendrick Lamar',
+    artworkUrl: 'https://is1-ssl.mzstatic.com/art/600x600bb.jpg'
+  });
+
+  const playlist = await fetchCatalogMetadata(
+    { storefront: 'us', type: 'playlist', id: 'pl.123' },
+    { token: TOKEN, fetchImpl }
+  );
+  assert.deepEqual(playlist, {
+    title: 'Today Hits',
+    artistName: 'Apple Music Pop',
+    artworkUrl: 'https://is1-ssl.mzstatic.com/pl/600x600bb.jpg'
+  });
+
+  const personal = await fetchCatalogMetadata(
+    { storefront: 'us', type: 'playlist', id: 'p.060WvXgsd1' },
+    { token: TOKEN, fetchImpl: async () => { throw new Error('should not fetch personal playlist'); } }
+  );
+  assert.equal(personal, null);
 });
