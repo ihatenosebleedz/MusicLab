@@ -58,7 +58,7 @@ public struct EmptyStateView: View {
 public struct LoadingStateView: View {
     public let message: String
     
-    public init(message: String = "Loading...") {
+    public init(message: String = "loading...") {
         self.message = message
     }
     
@@ -82,7 +82,7 @@ public struct ErrorBannerView: View {
     public let retryAction: (() -> Void)?
     
     public init(
-        title: String = "Connection Error",
+        title: String = "connection error",
         message: String,
         retryAction: (() -> Void)? = nil
     ) {
@@ -111,7 +111,7 @@ public struct ErrorBannerView: View {
             
             if let retryAction = retryAction {
                 Button(action: retryAction) {
-                    Text("Retry")
+                    Text("retry")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Theme.error)
                         .padding(.horizontal, Spacing.sm)
@@ -140,13 +140,13 @@ public struct BackendUnavailableCard: View {
                 Image(systemName: "server.rack")
                     .foregroundStyle(Theme.warning)
                 
-                Text("Backend Host Offline")
+                Text("backend host offline")
                     .font(.headline)
                     .foregroundStyle(Theme.textPrimary)
                 
                 Spacer()
                 
-                Text("Offline")
+                Text("offline")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(Theme.warning)
                     .padding(.horizontal, Spacing.sm)
@@ -154,13 +154,13 @@ public struct BackendUnavailableCard: View {
                     .tintedGlass(Theme.warning.opacity(0.4), in: Capsule())
             }
             
-            Text("Cannot reach Gentoo downloader backend at \(serverUrl). Check Tailscale connectivity or verify settings.")
+            Text("can't reach the downloader backend at \(serverUrl). check Tailscale and your settings.")
                 .font(.subheadline)
                 .foregroundStyle(Theme.textSecondary)
             
             Button(action: onSettingsTapped) {
                 HStack(spacing: Spacing.xs) {
-                    Text("Configure Connection")
+                    Text("configure connection")
                     Image(systemName: "arrow.right")
                 }
                 .font(.subheadline.weight(.semibold))

@@ -1,0 +1,32 @@
+{
+  "name": "MusicLab",
+  "identifier": "com.nbz.musiclab.source",
+  "sourceURL": "https://raw.githubusercontent.com/ihatenosebleedz/MusicLab/master/community-source.json",
+  "apps": [
+    {
+      "name": "MusicLab",
+      "bundleIdentifier": "com.nbz.MusicLab",
+      "developerName": "ihatenosebleedz",
+      "subtitle": "Apple Music to Navidrome downloader",
+      "localizedDescription": "A native iOS client and self-hosted backend pipeline to download songs, albums, and playlists from Apple Music straight into your personal Navidrome library with a single tap from the iOS Share Sheet.\n\nFeatures:\n• 1-Tap Share Sheet Import via iOS Shortcut\n• Real-Time Download Tracking (Speed MB/s, ETA, Progress)\n• Completion Notifications\n• Artist Discography Downloads\n• Smart Ordered Playlists (.m3u8)\n• Multi-Library Destination Steering\n• Offline-capable Discover Feed\n• Native SwiftUI with custom theme tinting",
+      "iconURL": "https://raw.githubusercontent.com/ihatenosebleedz/MusicLab/master/docs/assets/AppIcon-Rounded.png",
+      "tintColor": "#FA2D4B",
+      "version": "1.0.0",
+      "versionDate": "2026-10-17",
+      "versionDescription": "Initial public release with Share Sheet deep linking, real-time progress parsing, ordered playlists, and artist discography downloads.",
+      "downloadURL": "https://github.com/ihatenosebleedz/MusicLab/releases/download/v1.0.0/MusicLab.ipa",
+      "size": 1071246,
+      "versions": [
+        {
+          "version": "1.0.0",
+          "date": "2026-10-17",
+          "localizedDescription": "Initial public release with Share Sheet deep linking, real-time progress parsing, ordered playlists, and artist discography downloads.",
+          "downloadURL": "https://github.com/ihatenosebleedz/MusicLab/releases/download/v1.0.0/MusicLab.ipa",
+          "size": 1071246,
+          "minOSVersion": "16.0"
+        }
+      ]
+    }
+  ],
+  "news": []
+}

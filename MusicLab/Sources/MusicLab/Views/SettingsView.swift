@@ -12,7 +12,7 @@ public struct SettingsView: View {
                 // Section: Backend Connection
                 Section {
                     VStack(alignment: .leading, spacing: Spacing.xs) {
-                        Text("Backend URL (Tailscale or LAN)")
+                        Text("backend url (Tailscale or LAN)")
                             .font(.caption)
                             .foregroundStyle(Theme.textSecondary)
                         
@@ -24,7 +24,7 @@ public struct SettingsView: View {
                     
                     VStack(alignment: .leading, spacing: Spacing.xs) {
                         HStack {
-                            Text("API Bearer Token")
+                            Text("api bearer token")
                                 .font(.caption)
                                 .foregroundStyle(Theme.textSecondary)
                             Spacer()
@@ -38,18 +38,18 @@ public struct SettingsView: View {
                         }
                         
                         if isShowingToken {
-                            TextField("Enter 32+ character bearer token", text: $appState.serverConfig.bearerToken)
+                            TextField("enter 32+ character bearer token", text: $appState.serverConfig.bearerToken)
                                 .textInputAutocapitalization(.never)
                                 .disableAutocorrection(true)
                         } else {
-                            SecureField("Enter 32+ character bearer token", text: $appState.serverConfig.bearerToken)
+                            SecureField("enter 32+ character bearer token", text: $appState.serverConfig.bearerToken)
                         }
                     }
                     
                     // Connection Status & Test Button
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Status:")
+                            Text("status:")
                                 .font(.caption)
                                 .foregroundStyle(Theme.textSecondary)
                             Text(appState.serverStatusMessage)
@@ -66,7 +66,7 @@ public struct SettingsView: View {
                                 ProgressView()
                                     .tint(Theme.accent)
                             } else {
-                                Text("Test Connection")
+                                Text("test connection")
                                     .font(.caption.weight(.bold))
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, Spacing.sm)
@@ -79,25 +79,25 @@ public struct SettingsView: View {
                     .padding(.vertical, 2)
                     
                 } header: {
-                    Text("Backend Server")
+                    Text("backend server")
                 } footer: {
-                    Text("The backend orchestrates amdl and serves REST requests over your network connection.")
+                    Text("the backend orchestrates amdl and serves REST requests over your network.")
                 }
                 
                 // Section: Download Destination
                 Section {
                     if appState.destinations.isEmpty {
                         Text(appState.isServerOnline
-                             ? "No destinations are configured on the server."
-                             : "Connect to the backend to load destinations.")
+                             ? "no destinations are configured on the server."
+                             : "connect to the backend to load destinations.")
                             .font(.footnote)
                             .foregroundStyle(Theme.textSecondary)
                     } else {
-                        Picker("Save downloads to", selection: Binding(
+                        Picker("save downloads to", selection: Binding(
                             get: { appState.selectedDestinationId },
                             set: { appState.setDestination($0) }
                         )) {
-                            Text("Server default").tag(String?.none)
+                            Text("server default").tag(String?.none)
                             ForEach(appState.destinations) { destination in
                                 Text(destination.isDefault ? "\(destination.id) (default)" : destination.id)
                                     .tag(String?.some(destination.id))
@@ -105,15 +105,15 @@ public struct SettingsView: View {
                         }
                     }
                 } header: {
-                    Text("Download Destination")
+                    Text("download destination")
                 } footer: {
-                    Text("Choose which library on the server receives imports. \"Server default\" uses the server's configured destination.")
+                    Text("which library on the server receives imports. \"server default\" uses the server's configured destination.")
                 }
                 
                 // Section: Navidrome Music Server
                 Section {
                     VStack(alignment: .leading, spacing: Spacing.xs) {
-                        Text("Navidrome Server URL")
+                        Text("Navidrome server url")
                             .font(.caption)
                             .foregroundStyle(Theme.textSecondary)
                         
@@ -123,9 +123,9 @@ public struct SettingsView: View {
                             .keyboardType(.URL)
                     }
                 } header: {
-                    Text("Navidrome Server")
+                    Text("Navidrome server")
                 } footer: {
-                    Text("Navidrome monitors your music folder. The app verifies that completed downloads are indexed in OpenSubsonic.")
+                    Text("Navidrome monitors your music folder. the app checks that finished downloads show up in OpenSubsonic.")
                 }
                 
                 // Section: Appearance (accent picker)
@@ -163,37 +163,37 @@ public struct SettingsView: View {
                                     }
                                     .buttonStyle(.plain)
                                     .accessibilityLabel(option.label)
-                                    .accessibilityValue(appState.accentOption == option ? "Selected" : "")
+                                    .accessibilityValue(appState.accentOption == option ? "selected" : "")
                                 }
                             }
                         }
                     }
                     .padding(.vertical, Spacing.xs)
                 } header: {
-                    Text("Appearance")
+                    Text("appearance")
                 } footer: {
-                    Text("Sets the accent used for buttons, highlights, and gradients across the app.")
+                    Text("sets the accent used for buttons, highlights, and gradients.")
                 }
 
                 // Section: Notifications
                 Section {
-                    Toggle("Completion Notifications", isOn: Binding(
+                    Toggle("completion notifications", isOn: Binding(
                         get: { appState.notifyOnCompletion },
                         set: { appState.setNotifyOnCompletion($0) }
                     ))
                 } header: {
-                    Text("Notifications")
+                    Text("notifications")
                 } footer: {
-                    Text("Sends an alert when an album, song, or playlist finishes downloading.")
+                    Text("sends an alert when a download finishes.")
                 }
 
                 // Section: System Architecture Info
-                Section("Infrastructure Summary") {
-                    LabeledContent("Downloader CLI", value: "amdl")
-                    LabeledContent("Download Destination", value: appState.selectedDestinationLabel)
-                    LabeledContent("Sidecar Files", value: "Cover Art + .lrc Lyrics")
-                    LabeledContent("Verification Mode", value: "OpenSubsonic Polling")
-                    LabeledContent("Network Mode", value: "LAN")
+                Section("infrastructure summary") {
+                    LabeledContent("downloader cli", value: "amdl")
+                    LabeledContent("download destination", value: appState.selectedDestinationLabel)
+                    LabeledContent("sidecar files", value: "cover art + .lrc lyrics")
+                    LabeledContent("verification mode", value: "OpenSubsonic polling")
+                    LabeledContent("network mode", value: "lan")
                 }
                 
                 // Section: App Metadata
@@ -202,27 +202,27 @@ public struct SettingsView: View {
                         AppLogoView(size: 54)
                         
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Music Lab")
+                            Text("musiclab")
                                 .font(.headline.weight(.bold))
                                 .foregroundStyle(Theme.textPrimary)
-                            Text("Version 1.0.0")
+                            Text("version 1.0.0")
                                 .font(.caption)
                                 .foregroundStyle(Theme.textSecondary)
                         }
                     }
                     .padding(.vertical, Spacing.xs)
                     
-                    LabeledContent("Toolchain", value: "xtool (Linux / Darwin SDK 27.1)")
+                    LabeledContent("toolchain", value: "xtool (Linux / Darwin SDK 27.1)")
                     
-                    Button("Save Configuration") {
+                    Button("save configuration") {
                         appState.saveConfig()
                     }
                     .foregroundStyle(Theme.accent)
                 } header: {
-                    Text("About")
+                    Text("about")
                 }
             }
-            .navigationTitle("Settings")
+            .navigationTitle("settings")
         }
     }
 }

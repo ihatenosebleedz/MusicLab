@@ -36,7 +36,7 @@ public final class AppleMusicAuthService: ObservableObject {
                     id: p.id.rawValue,
                     type: .playlist,
                     title: p.name,
-                    artistName: p.curatorName ?? "My Library Playlist",
+                    artistName: p.curatorName ?? "my library playlist",
                     artworkUrl: artUrl,
                     appleMusicUrl: appleUrl
                 )

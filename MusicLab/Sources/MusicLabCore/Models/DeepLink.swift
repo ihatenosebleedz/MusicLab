@@ -2,18 +2,38 @@ import Foundation
 
 public enum MusicLabDeepLink: Equatable, Sendable {
     case importURL(String)
+    case search(term: String)
 
     public static func parse(_ url: URL) -> MusicLabDeepLink? {
         guard let scheme = url.scheme?.lowercased(), scheme == "musiclab" else {
             return nil
         }
-        
-        // 1. Standard query parameter: musiclab://import?url=... or musiclab://open?url=...
-        if let components = URLComponents(url: url, resolvingAgainstBaseURL: true),
-           let queryItem = components.queryItems?.first(where: { $0.name.lowercased() == "url" }),
-           let value = queryItem.value?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !value.isEmpty {
-            return .importURL(cleanTargetURL(value))
+
+        if let components = URLComponents(url: url, resolvingAgainstBaseURL: true) {
+            // Routing policy:
+            //   * `search` host/path -> search, read the `term` query parameter.
+            //   * any other host/path -> import, read the `url` query parameter.
+            // Hosts/paths are matched case-insensitively, parameter names too.
+            // `term` is never treated as an import target and `url` is never
+            // treated as a search term, keeping the two flows distinct.
+            let hostLower = (url.host ?? "").lowercased()
+            let pathLower = url.path.lowercased()
+            if hostLower == "search" || pathLower == "/search" {
+                guard let queryItem = components.queryItems?.first(where: { $0.name.lowercased() == "term" }) else {
+                    return nil
+                }
+                // `URLComponents` percent-decodes `value`; don't decode twice.
+                let trimmed = (queryItem.value ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : .search(term: trimmed)
+            }
+
+            // 1. Standard query parameter: musiclab://import?url=... or musiclab://open?url=...
+            if let queryItem = components.queryItems?.first(where: { $0.name.lowercased() == "url" }),
+               let value = queryItem.value?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !value.isEmpty {
+                return .importURL(cleanTargetURL(value))
+            }
         }
         
         // 2. Direct formats without standard query parameter, e.g.:
@@ -24,6 +44,23 @@ public enum MusicLabDeepLink: Equatable, Sendable {
         let prefix = "\(scheme)://"
         guard raw.lowercased().hasPrefix(prefix) else { return nil }
         var remainder = String(raw.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        
+        // Fallback for URLs `URLComponents` couldn't parse: keep the same
+        // host-based routing policy used above.
+        if remainder.lowercased().hasPrefix("search?") {
+            if let qIdx = remainder.firstIndex(of: "?") {
+                let queryPart = remainder[remainder.index(after: qIdx)...]
+                for item in queryPart.split(separator: "&") {
+                    let parts = item.split(separator: "=", maxSplits: 1)
+                    if parts.count == 2 && parts[0].lowercased() == "term" {
+                        let decoded = String(parts[1]).removingPercentEncoding ?? String(parts[1])
+                        let trimmed = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
+                        return trimmed.isEmpty ? nil : .search(term: trimmed)
+                    }
+                }
+            }
+            return nil
+        }
         
         // If remainder starts with "import?" or "open?", handle unescaped query string
         if remainder.lowercased().hasPrefix("import?") || remainder.lowercased().hasPrefix("open?") {

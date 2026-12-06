@@ -10,10 +10,10 @@ public enum CatalogType: String, Codable, CaseIterable, Identifiable, Sendable {
     
     public var displayName: String {
         switch self {
-        case .song: return "Song"
-        case .album: return "Album"
-        case .playlist: return "Playlist"
-        case .artist: return "Artist"
+        case .song: return "song"
+        case .album: return "album"
+        case .playlist: return "playlist"
+        case .artist: return "artist"
         }
     }
     
@@ -70,6 +70,9 @@ public struct CatalogItem: Identifiable, Codable, Hashable, Sendable {
     public let appleMusicUrl: String
     public let genre: String?
     public let tracks: [TrackItem]
+    /// `true` when Apple flags the release as a single. `nil` when unknown
+    /// (playlists, artists, library items, or older payloads without the field).
+    public let isSingle: Bool?
     
     public init(
         id: String = UUID().uuidString,
@@ -82,7 +85,8 @@ public struct CatalogItem: Identifiable, Codable, Hashable, Sendable {
         trackCount: Int = 1,
         appleMusicUrl: String,
         genre: String? = nil,
-        tracks: [TrackItem] = []
+        tracks: [TrackItem] = [],
+        isSingle: Bool? = nil
     ) {
         self.id = id
         self.type = type
@@ -95,5 +99,6 @@ public struct CatalogItem: Identifiable, Codable, Hashable, Sendable {
         self.appleMusicUrl = appleMusicUrl
         self.genre = genre
         self.tracks = tracks
+        self.isSingle = isSingle
     }
 }

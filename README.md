@@ -41,6 +41,7 @@
 - **Real-Time Download Tracking:** Parses downloader stdout live to provide track numbers (`Track x of N`), decryption percent, live throughput, and ETA countdown.
 - **Smart Ordered Playlists:** Automatically resolves public Apple Music playlists, downloads catalog songs into proper artist/album directories, and writes an order-preserving `.m3u8` playlist for Navidrome.
 - **Multi-Library Destination Steering:** Switch between library targets (e.g. `Bryon's Library`, `Elijah's Library`) directly inside app Settings or per import.
+- **Discover Tab:** A native new-music feed up front — featured release, a horizontal carousel of this week's new albums and singles with artwork/dates, and a secondary row of the artists behind them. One tap opens the existing release detail → import flow. Browsing talks straight to Apple's public catalog and works with the backend offline; the feed is cached for 12h to keep requests low.
 - **Sleek SwiftUI Design System:** Dark-mode native interface with custom accent color picker (Apple Music Red, Purple, Cyan, Mint, Orange, Pride), card surfaces, and tactile haptics.
 - **Built 100% on Linux:** No Mac, Xcode, or Apple Developer hardware needed to develop or build. Compiled using Swift Package Manager and `xtool`.
 
@@ -62,8 +63,23 @@ npm start
 **Detailed guide:** See the [Self-Hosting Setup Guide](docs/SETUP_GUIDE.md) for step-by-step instructions (systemd/OpenRC services, `amdl` CLI, DRM helpers, and Navidrome integration).
 
 ### 2. Install the iOS App
+
+#### Option A: SideStore (Recommended — Auto-Updates Supported)
+1. Tap the badge below on your iPhone to add the source in one tap:
+   
+   <a href="sidestore://source?url=https://raw.githubusercontent.com/ihatenosebleedz/MusicLab/master/community-source.json">
+     <img src="https://img.shields.io/badge/SideStore-Add_Source-6B52AE?style=for-the-badge&logo=apple&logoColor=white" alt="Add Source to SideStore">
+   </a>
+
+2. Or add it manually in **SideStore → Sources → (+) Add Source**:
+   ```
+   https://raw.githubusercontent.com/ihatenosebleedz/MusicLab/master/community-source.json
+   ```
+3. Tap **Install** next to MusicLab. SideStore will automatically show **"Update Available"** whenever a new release is published!
+
+#### Option B: Direct Sideloading
 1. Download the latest `MusicLab.ipa` from [GitHub Releases](https://github.com/ihatenosebleedz/MusicLab/releases).
-2. Sideload the IPA onto your iPhone using **TrollStore**, **AltStore**, **SideStore**, or **LiveContainer**.
+2. Sideload the IPA onto your iPhone using **TrollStore**, **AltStore**, or **LiveContainer**.
 3. Launch MusicLab, enter your backend URL (e.g. `http://100.x.y.z:3000` via Tailscale/LAN) and the secret token.
 
 ### 3. Install the iOS Share Sheet Shortcut (1-Tap Install)

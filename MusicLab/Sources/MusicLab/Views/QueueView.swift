@@ -6,10 +6,10 @@ public struct QueueView: View {
     @State private var selectedFilter: QueueFilter = .all
     
     public enum QueueFilter: String, CaseIterable, Identifiable {
-        case all = "All"
-        case active = "Active"
-        case completed = "Completed"
-        case failed = "Failed"
+        case all = "all"
+        case active = "active"
+        case completed = "completed"
+        case failed = "failed"
         
         public var id: String { rawValue }
     }
@@ -33,7 +33,7 @@ public struct QueueView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 // Segmented filter picker
-                Picker("Filter", selection: $selectedFilter) {
+                Picker("filter", selection: $selectedFilter) {
                     ForEach(QueueFilter.allCases) { filter in
                         Text(filter.rawValue).tag(filter)
                     }
@@ -54,9 +54,9 @@ public struct QueueView: View {
                     if !appState.isServerOnline {
                         EmptyStateView(
                             iconName: "server.rack",
-                            title: "Not Connected",
-                            message: "Connect to your server to view your download queue.",
-                            actionTitle: "Configure Connection",
+                            title: "not connected",
+                            message: "connect to your server to see your download queue.",
+                            actionTitle: "configure connection",
                             action: {
                                 appState.selectedTab = .settings
                             }
@@ -64,10 +64,10 @@ public struct QueueView: View {
                     } else {
                         EmptyStateView(
                             iconName: "arrow.down.circle",
-                            title: "No Jobs in Queue",
+                            title: "no jobs in the queue",
                             message: selectedFilter == .all
-                                ? "Your download queue is empty. Search for music to import."
-                                : "No jobs matching filter '\(selectedFilter.rawValue)'."
+                                ? "nothing queued. search for music to import."
+                                : "no jobs matching filter '\(selectedFilter.rawValue)'."
                         )
                     }
                 } else {
@@ -82,7 +82,7 @@ public struct QueueView: View {
                                                 .foregroundStyle(Theme.textPrimary)
                                                 .lineLimit(1)
                                             
-                                            Text(job.type.uppercased())
+                                            Text(job.type)
                                                 .font(.system(size: 10, weight: .bold))
                                                 .foregroundStyle(Theme.textSecondary)
                                         }
@@ -112,7 +112,7 @@ public struct QueueView: View {
                                             Image(systemName: "checkmark.shield.fill")
                                                 .foregroundStyle(Theme.success)
                                                 .font(.caption)
-                                            Text("Verified in Navidrome library")
+                                            Text("verified in Navidrome")
                                                 .font(.caption)
                                                 .foregroundStyle(Theme.textSecondary)
                                         }
@@ -125,13 +125,13 @@ public struct QueueView: View {
                                     Button(role: .destructive) {
                                         appState.cancelJob(id: job.id)
                                     } label: {
-                                        Label("Cancel", systemImage: "xmark.circle")
+                                        Label("cancel", systemImage: "xmark.circle")
                                     }
                                 } else if job.state == .failed {
                                     Button {
                                         appState.retryJob(id: job.id)
                                     } label: {
-                                        Label("Retry", systemImage: "arrow.clockwise")
+                                        Label("retry", systemImage: "arrow.clockwise")
                                     }
                                     .tint(Theme.accent)
                                 }
@@ -142,13 +142,13 @@ public struct QueueView: View {
                 }
             }
             .background(Theme.background)
-            .navigationTitle("Download Queue")
+            .navigationTitle("download queue")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         appState.clearCompletedJobs()
                     } label: {
-                        Text("Clear Done")
+                        Text("clear done")
                             .font(.subheadline)
                     }
                     .disabled(appState.jobs.filter { $0.state == .completed || $0.state == .cancelled }.isEmpty)

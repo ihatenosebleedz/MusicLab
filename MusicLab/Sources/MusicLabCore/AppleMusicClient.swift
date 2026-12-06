@@ -1,5 +1,16 @@
 import Foundation
 
+public enum AppleMusicAPIError: Error, LocalizedError, Sendable {
+    case httpError(statusCode: Int)
+
+    public var errorDescription: String? {
+        switch self {
+        case .httpError(let code):
+            return "apple music request failed (\(code))"
+        }
+    }
+}
+
 #if !os(Linux)
 public actor AppleMusicClient {
     private var cachedToken: String?
@@ -136,6 +147,101 @@ public actor AppleMusicClient {
         return try parseLookupAlbums(data)
     }
     
+    // MARK: - Discover Feed
+    
+    /// Fetches one page of the curated new-releases playlist's tracks,
+    /// resolved to distinct album ids in editorial order.
+    public func fetchNewReleasesPlaylistPage(
+        storefront: String = "us",
+        limit: Int = 50,
+        offset: Int? = nil
+    ) async throws -> AppleMusicDiscover.PlaylistTracksPage {
+        var components = URLComponents(string: "https://amp-api.music.apple.com/v1/catalog/\(storefront)/playlists/\(AppleMusicDiscover.newReleasesPlaylistId)/tracks")!
+        var items = [
+            URLQueryItem(name: "limit", value: "\(min(max(limit, 1), 100))"),
+            URLQueryItem(name: "l", value: "en-US")
+        ]
+        if let offset {
+            items.append(URLQueryItem(name: "offset", value: "\(max(offset, 0))"))
+        }
+        components.queryItems = items
+        guard let url = components.url else {
+            throw AppleMusicURLError.invalidURL
+        }
+        let data = try await ampGet(url)
+        return try AppleMusicDiscover.parsePlaylistTracksPage(data)
+    }
+    
+    /// Batch album lookup (max 25 ids). Response albums are returned in the
+    /// requested id order; pre-releases are dropped by the parser.
+    public func fetchAlbums(
+        ids: [String],
+        storefront: String = "us"
+    ) async throws -> AppleMusicDiscover.AlbumsPage {
+        guard !ids.isEmpty else {
+            return AppleMusicDiscover.AlbumsPage(albums: [], artistIds: [])
+        }
+        let batch = Array(ids.prefix(AppleMusicDiscover.maxLookupBatchSize))
+        var components = URLComponents(string: "https://amp-api.music.apple.com/v1/catalog/\(storefront)/albums")!
+        components.queryItems = [
+            URLQueryItem(name: "ids", value: batch.joined(separator: ",")),
+            URLQueryItem(name: "l", value: "en-US")
+        ]
+        guard let url = components.url else {
+            throw AppleMusicURLError.invalidURL
+        }
+        let data = try await ampGet(url)
+        let page = try AppleMusicDiscover.parseDiscoverAlbums(data)
+        return AppleMusicDiscover.AlbumsPage(
+            albums: AppleMusicDiscover.orderAlbums(page.albums, toMatch: batch),
+            artistIds: page.artistIds
+        )
+    }
+    
+    /// Batch artist lookup (max 25 ids) for the Discover artists carousel.
+    public func fetchArtists(
+        ids: [String],
+        storefront: String = "us"
+    ) async throws -> [CatalogItem] {
+        guard !ids.isEmpty else { return [] }
+        let batch = Array(ids.prefix(AppleMusicDiscover.maxLookupBatchSize))
+        var components = URLComponents(string: "https://amp-api.music.apple.com/v1/catalog/\(storefront)/artists")!
+        components.queryItems = [
+            URLQueryItem(name: "ids", value: batch.joined(separator: ",")),
+            URLQueryItem(name: "l", value: "en-US")
+        ]
+        guard let url = components.url else {
+            throw AppleMusicURLError.invalidURL
+        }
+        let data = try await ampGet(url)
+        return try AppleMusicDiscover.parseDiscoverArtists(data)
+    }
+    
+    /// Authorized GET against amp-api with the anonymous web token; retries
+    /// once on 401 with a forced token refresh (same behavior as search).
+    private func ampGet(_ url: URL) async throws -> Data {
+        let token = try await fetchWebToken()
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("https://music.apple.com", forHTTPHeaderField: "Origin")
+        request.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)", forHTTPHeaderField: "User-Agent")
+        
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, http.statusCode == 401 {
+            let newToken = try await fetchWebToken(forceRefresh: true)
+            request.setValue("Bearer \(newToken)", forHTTPHeaderField: "Authorization")
+            let (retryData, retryResponse) = try await session.data(for: request)
+            if let http2 = retryResponse as? HTTPURLResponse, !(200..<300).contains(http2.statusCode) {
+                throw AppleMusicAPIError.httpError(statusCode: http2.statusCode)
+            }
+            return retryData
+        }
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw AppleMusicAPIError.httpError(statusCode: http.statusCode)
+        }
+        return data
+    }
+    
     // MARK: - Parsing Helpers
     
     nonisolated public func parseSearchResponse(_ data: Data) throws -> [CatalogItem] {
@@ -172,6 +278,18 @@ public struct AppleMusicClient: Sendable {
     }
     
     public func search(query: String, types: [AppleMusicResourceType] = [.album, .song], storefront: String = "us", limit: Int = 20) async throws -> [CatalogItem] {
+        throw URLError(.resourceUnavailable)
+    }
+    
+    public func fetchNewReleasesPlaylistPage(storefront: String = "us", limit: Int = 50, offset: Int? = nil) async throws -> AppleMusicDiscover.PlaylistTracksPage {
+        throw URLError(.resourceUnavailable)
+    }
+    
+    public func fetchAlbums(ids: [String], storefront: String = "us") async throws -> AppleMusicDiscover.AlbumsPage {
+        throw URLError(.resourceUnavailable)
+    }
+    
+    public func fetchArtists(ids: [String], storefront: String = "us") async throws -> [CatalogItem] {
         throw URLError(.resourceUnavailable)
     }
 }
@@ -238,7 +356,7 @@ public enum AppleMusicParsing {
                     id: track.id,
                     trackNumber: trackAttrs.trackNumber ?? (trackItems.count + 1),
                     title: trackAttrs.name,
-                    artistName: trackAttrs.artistName ?? attrs.artistName ?? "Unknown Artist",
+                    artistName: trackAttrs.artistName ?? attrs.artistName ?? "unknown artist",
                     durationSeconds: durationSec,
                     isExplicit: isExplicit
                 ))
@@ -249,14 +367,15 @@ public enum AppleMusicParsing {
             id: resource.id,
             type: type,
             title: attrs.name,
-            artistName: attrs.artistName ?? "Unknown Artist",
+            artistName: attrs.artistName ?? "unknown artist",
             albumName: attrs.albumName,
             releaseDate: attrs.releaseDate,
             artworkUrl: artworkUrl,
             trackCount: attrs.trackCount ?? trackItems.count,
             appleMusicUrl: attrs.url ?? "https://music.apple.com/us/album/\(resource.id)",
             genre: attrs.genreNames?.first,
-            tracks: trackItems
+            tracks: trackItems,
+            isSingle: attrs.isSingle
         )
     }
 }

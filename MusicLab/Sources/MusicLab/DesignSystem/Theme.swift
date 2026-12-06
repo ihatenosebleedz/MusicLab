@@ -15,13 +15,13 @@ public enum AccentOption: String, CaseIterable, Identifiable, Codable, Sendable 
 
     public var label: String {
         switch self {
-        case .musicRed: return "Music Red"
-        case .pride:    return "Pride"
-        case .blue:     return "Blue"
-        case .green:    return "Green"
-        case .purple:   return "Purple"
-        case .orange:   return "Orange"
-        case .indigo:   return "Indigo"
+        case .musicRed: return "music red"
+        case .pride:    return "pride"
+        case .blue:     return "blue"
+        case .green:    return "green"
+        case .purple:   return "purple"
+        case .orange:   return "orange"
+        case .indigo:   return "indigo"
         }
     }
 

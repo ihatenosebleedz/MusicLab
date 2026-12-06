@@ -5,6 +5,9 @@ public struct SearchView: View {
     @EnvironmentObject private var appState: AppState
     @State private var query: String = ""
     @State private var selectedFilter: CatalogType? = nil
+    /// Set while applying a deep-linked term so the field's own `onChange`
+    /// doesn't schedule a duplicate (debounced) search.
+    @State private var suppressQuerySearch = false
 
     public init() {}
 
@@ -41,6 +44,23 @@ public struct SearchView: View {
         }
     }
 
+    /// Applies a deep-linked search to the visible field and runs the existing
+    /// catalog search exactly once. The request is cleared afterwards so
+    /// re-appearing (tab switches, onboarding transition) can't replay it.
+    private func consumePendingSearchIfNeeded() {
+        guard let request = appState.pendingSearchRequest else { return }
+        appState.pendingSearchRequest = nil
+        appState.selectedTab = .search
+
+        if query != request.term {
+            // Only suppress when the assignment will actually fire
+            // `onChange(of: query)`; otherwise the flag would leak.
+            suppressQuerySearch = true
+            query = request.term
+        }
+        appState.performSearch(query: request.term, filter: selectedFilter)
+    }
+
     public var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
@@ -51,7 +71,7 @@ public struct SearchView: View {
                         .font(.subheadline)
                         .foregroundStyle(isLink ? Theme.accent : Theme.textTertiary)
 
-                    TextField("Search or paste an Apple Music link", text: $query)
+                    TextField("search or paste an Apple Music link", text: $query)
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
                         .font(.subheadline)
@@ -65,7 +85,7 @@ public struct SearchView: View {
                         Button(action: handleSubmit) {
                             HStack(spacing: 4) {
                                 Image(systemName: "arrow.down.circle.fill")
-                                Text("Download")
+                                Text("download")
                             }
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
@@ -86,15 +106,15 @@ public struct SearchView: View {
                 }
                 .padding(.horizontal, Spacing.md)
                 .padding(.vertical, Spacing.sm)
-                .glassEffect(in: RoundedRectangle(cornerRadius: CornerRadius.md, style: .continuous))
+                .glassEffect(in: RoundedRectangle(cornerRadius: CornerRadius.pill, style: .continuous))
                 .padding(.horizontal)
                 .padding(.top, Spacing.sm)
                 .padding(.bottom, Spacing.sm)
                 .background(Theme.background)
 
                 // Filter — segmented picker (mirrors the Queue page)
-                Picker("Filter", selection: $selectedFilter) {
-                    Text("All").tag(CatalogType?.none)
+                Picker("filter", selection: $selectedFilter) {
+                    Text("all").tag(CatalogType?.none)
                     ForEach(CatalogType.allCases) { type in
                         Text(type.displayName).tag(CatalogType?.some(type))
                     }
@@ -109,13 +129,13 @@ public struct SearchView: View {
                 
                 // Content area
                 if appState.isSearching {
-                    LoadingStateView(message: "Searching Apple Music Catalog...")
+                    LoadingStateView(message: "searching the Apple Music catalog...")
                 } else if let errorMsg = appState.searchErrorMessage, displayedResults.isEmpty {
                     EmptyStateView(
                         iconName: "exclamationmark.triangle",
-                        title: "Search Unavailable",
+                        title: "search unavailable",
                         message: errorMsg,
-                        actionTitle: "Retry",
+                        actionTitle: "retry",
                         action: {
                             appState.performSearch(query: query, filter: selectedFilter)
                         }
@@ -123,26 +143,26 @@ public struct SearchView: View {
                 } else if query.isEmpty && selectedFilter == nil {
                     EmptyStateView(
                         iconName: "magnifyingglass",
-                        title: "Search or Paste a Link",
-                        message: "Search for songs, albums, and playlists, or paste an Apple Music link to download it. Submissions land in Navidrome."
+                        title: "search or paste a link",
+                        message: "search songs, albums, and playlists, or paste an Apple Music link. imports land in Navidrome."
                     )
                 } else if isLink {
                     EmptyStateView(
                         iconName: "arrow.down.circle",
-                        title: "Ready to Download",
-                        message: "Tap Download to import this link into your Navidrome library."
+                        title: "ready to download",
+                        message: "tap download to import this into your Navidrome library."
                     )
                 } else if displayedResults.isEmpty {
                     EmptyStateView(
                         iconName: "music.note.slash",
-                        title: "No Results Found",
-                        message: "No catalog items matched '\(query)'. Check spelling or search by another keyword."
+                        title: "no results",
+                        message: "nothing matched '\(query)'. check the spelling or try another word."
                     )
                 } else {
                     List {
                         if let errorMsg = appState.searchErrorMessage {
                             Section {
-                                ErrorBannerView(title: "Notice", message: errorMsg)
+                                ErrorBannerView(title: "notice", message: errorMsg)
                             }
                         }
                         
@@ -162,13 +182,23 @@ public struct SearchView: View {
                 }
             }
             .onChange(of: query) { _, newValue in
+                if suppressQuerySearch {
+                    suppressQuerySearch = false
+                    return
+                }
                 // Live search: debounced per keystroke; clearing the field
                 // clears results immediately (startSearch's empty branch).
                 // Pasted links are not searched — they wait for Download.
                 guard !isLink else { return }
                 appState.performSearchDebounced(query: newValue, filter: selectedFilter)
             }
-            .navigationTitle("Download")
+            .onChange(of: appState.pendingSearchRequest?.id) { _, _ in
+                consumePendingSearchIfNeeded()
+            }
+            .onAppear {
+                consumePendingSearchIfNeeded()
+            }
+            .navigationTitle("download")
         }
     }
 }
@@ -211,7 +241,7 @@ private struct SearchResultRow: View {
                     .lineLimit(1)
                 
                 HStack(spacing: Spacing.xs) {
-                    Text(item.type.displayName.uppercased())
+                    Text(item.type.displayName)
                         .font(.system(size: 9, weight: .bold))
                         .foregroundStyle(Theme.accent)
                     

@@ -34,7 +34,7 @@ public struct ArtistDetailView: View {
                             .shadow(color: Color.black.opacity(0.15), radius: 10, y: 5)
 
                         VStack(alignment: .leading, spacing: Spacing.xs) {
-                            Text("ARTIST")
+                            Text("artist")
                                 .font(.system(size: 11, weight: .bold))
                                 .foregroundStyle(Theme.accent)
 
@@ -60,7 +60,7 @@ public struct ArtistDetailView: View {
                         } label: {
                             HStack(spacing: Spacing.xs) {
                                 Image(systemName: "arrow.down.circle.fill")
-                                Text("Download All (\(albums.count) Albums)")
+                                Text("download all (\(albums.count) albums)")
                             }
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
@@ -76,20 +76,20 @@ public struct ArtistDetailView: View {
 
                 // Albums section
                 VStack(alignment: .leading, spacing: Spacing.sm) {
-                    Text("Albums")
+                    Text("albums")
                         .font(.headline)
                         .foregroundStyle(Theme.textPrimary)
                         .padding(.horizontal)
 
                     if isLoading {
-                        LoadingStateView(message: "Loading albums from Apple Music...")
+                        LoadingStateView(message: "loading albums from Apple Music...")
                     } else if let errorMessage = errorMessage {
-                        ErrorBannerView(title: "Error", message: errorMessage)
+                        ErrorBannerView(title: "error", message: errorMessage)
                     } else if albums.isEmpty {
                         EmptyStateView(
                             iconName: "music.note.list",
-                            title: "No Albums Found",
-                            message: "This artist has no albums available in the Apple Music catalog."
+                            title: "no albums found",
+                            message: "this artist has no albums in the Apple Music catalog."
                         )
                     } else {
                         VStack(spacing: 0) {
@@ -167,13 +167,13 @@ public struct ArtistDetailView: View {
         .background(Theme.background)
         .navigationTitle(artistName)
         .navigationBarTitleDisplayMode(.inline)
-        .alert("Download All Albums?", isPresented: $showDownloadAllWarning) {
-            Button("Download All (\(albums.count) Albums)", role: .none) {
+        .alert("download all albums?", isPresented: $showDownloadAllWarning) {
+            Button("download all (\(albums.count) albums)", role: .none) {
                 downloadAllAlbums()
             }
-            Button("Cancel", role: .cancel) {}
+            Button("cancel", role: .cancel) {}
         } message: {
-            Text("This will queue \(albums.count) albums for \(artistName). Depending on how much music this artist has, this might take a while to download and convert.")
+            Text("this queues \(albums.count) albums by \(artistName). depending on how much that is, it might take a while to download and convert.")
         }
         .task {
             await loadArtistAlbums()

@@ -58,4 +58,112 @@ final class DeepLinkTests: XCTestCase {
         guard let url = URL(string: raw) else { return }
         XCTAssertNil(MusicLabDeepLink.parse(url))
     }
+
+    func testParseSearchQuery() {
+        let raw = "musiclab://search?term=bunii"
+        guard let url = URL(string: raw), let link = MusicLabDeepLink.parse(url) else {
+            XCTFail("Failed to parse search deep link")
+            return
+        }
+        XCTAssertEqual(link, .search(term: "bunii"))
+    }
+
+    func testParseSearchPercentEncoded() {
+        let raw = "musiclab://search?term=bunii%20band"
+        guard let url = URL(string: raw), let link = MusicLabDeepLink.parse(url) else {
+            XCTFail("Failed to parse encoded search deep link")
+            return
+        }
+        XCTAssertEqual(link, .search(term: "bunii band"))
+    }
+
+    func testParseSearchWithSpacesAndPunctuation() {
+        let raw = "musiclab://search?term=The%20Beatles%21"
+        guard let url = URL(string: raw), let link = MusicLabDeepLink.parse(url) else {
+            XCTFail("Failed to parse search deep link with punctuation")
+            return
+        }
+        XCTAssertEqual(link, .search(term: "The Beatles!"))
+    }
+
+    func testParseSearchNonASCII() {
+        let raw = "musiclab://search?term=%E5%8C%97%E4%BA%AC"
+        guard let url = URL(string: raw), let link = MusicLabDeepLink.parse(url) else {
+            XCTFail("Failed to parse search deep link with non-ASCII")
+            return
+        }
+        XCTAssertEqual(link, .search(term: "北京"))
+    }
+
+    func testParseSearchMissingTerm() {
+        let raw = "musiclab://search"
+        guard let url = URL(string: raw) else { return }
+        XCTAssertNil(MusicLabDeepLink.parse(url))
+    }
+
+    func testParseSearchEmptyTerm() {
+        let raw = "musiclab://search?term="
+        guard let url = URL(string: raw) else { return }
+        XCTAssertNil(MusicLabDeepLink.parse(url))
+    }
+
+    func testParseSearchWhitespaceOnlyTerm() {
+        let raw = "musiclab://search?term=%20%20"
+        guard let url = URL(string: raw) else { return }
+        XCTAssertNil(MusicLabDeepLink.parse(url))
+    }
+
+    func testSearchNotTreatedAsImport() {
+        let raw = "musiclab://search?term=bunii"
+        guard let url = URL(string: raw), let link = MusicLabDeepLink.parse(url) else {
+            XCTFail("Failed to parse search deep link")
+            return
+        }
+        if case .importURL = link {
+            XCTFail("Search URL must not be treated as import")
+        }
+        XCTAssertEqual(link, .search(term: "bunii"))
+    }
+
+    func testSearchHostWithOnlyURLParamIsNotImport() {
+        let raw = "musiclab://search?url=https%3A%2F%2Fmusic.apple.com%2Fus%2Falbum%2Fgnx%2F1781290351"
+        guard let url = URL(string: raw) else { return }
+        XCTAssertNil(MusicLabDeepLink.parse(url))
+    }
+
+    func testSearchWinsOverURLParamOnSearchHost() {
+        let raw = "musiclab://search?term=bunii&url=https%3A%2F%2Fmusic.apple.com%2Fus%2Falbum%2Fgnx%2F1781290351"
+        guard let url = URL(string: raw), let link = MusicLabDeepLink.parse(url) else {
+            XCTFail("Failed to parse search deep link")
+            return
+        }
+        XCTAssertEqual(link, .search(term: "bunii"))
+    }
+
+    func testImportHostWithOnlyTermIsNotSearch() {
+        let raw = "musiclab://import?term=bunii"
+        guard let url = URL(string: raw) else { return }
+        XCTAssertNil(MusicLabDeepLink.parse(url))
+    }
+
+    func testExistingImportLinksStillParse() {
+        let cases = [
+            "musiclab://import?url=https%3A%2F%2Fmusic.apple.com%2Fus%2Falbum%2Fgnx%2F1781290351",
+            "musiclab://open?url=https://music.apple.com/us/album/gnx/1781290351",
+            "musiclab://https://music.apple.com/us/album/gnx/1781290351",
+            "musiclab://music.apple.com/us/album/gnx/1781290351",
+            "musiclab://import/https://music.apple.com/us/album/gnx/1781290351"
+        ]
+        for raw in cases {
+            guard let url = URL(string: raw), let link = MusicLabDeepLink.parse(url) else {
+                XCTFail("Failed to parse import link: \(raw)")
+                continue
+            }
+            if case .importURL = link {
+                // ok
+            } else {
+                XCTFail("Expected import for: \(raw)")
+            }
+        }
+    }
 }

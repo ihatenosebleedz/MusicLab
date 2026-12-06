@@ -21,6 +21,6 @@ public struct StatusBadgeView: View {
         .foregroundStyle(state.color)
         .tintedGlass(state.color.opacity(0.6), in: Capsule())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Status: \(state.displayName)")
+        .accessibilityLabel("status: \(state.displayName)")
     }
 }

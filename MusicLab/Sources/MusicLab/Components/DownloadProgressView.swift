@@ -53,7 +53,7 @@ public struct DownloadProgressView: View {
                 .foregroundStyle(Theme.textSecondary)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Download progress")
+            .accessibilityLabel("download progress")
             .accessibilityValue(accessibilityValue)
         }
     }

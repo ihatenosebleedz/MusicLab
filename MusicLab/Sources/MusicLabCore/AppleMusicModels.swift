@@ -37,6 +37,8 @@ public struct AMAttributes: Codable, Sendable {
     public let url: String?
     public let contentRating: String?
     public let trackCount: Int?
+    public let isSingle: Bool?
+    public let isPrerelease: Bool?
     
     public init(
         name: String,
@@ -49,7 +51,9 @@ public struct AMAttributes: Codable, Sendable {
         durationInMillis: Int? = nil,
         url: String? = nil,
         contentRating: String? = nil,
-        trackCount: Int? = nil
+        trackCount: Int? = nil,
+        isSingle: Bool? = nil,
+        isPrerelease: Bool? = nil
     ) {
         self.name = name
         self.artistName = artistName
@@ -62,6 +66,8 @@ public struct AMAttributes: Codable, Sendable {
         self.url = url
         self.contentRating = contentRating
         self.trackCount = trackCount
+        self.isSingle = isSingle
+        self.isPrerelease = isPrerelease
     }
 }
 

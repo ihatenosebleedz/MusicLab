@@ -31,7 +31,7 @@ public struct JobDetailView: View {
                                 .font(.title3.weight(.bold))
                                 .foregroundStyle(Theme.textPrimary)
                             
-                            Text(job.type.uppercased())
+                            Text(job.type)
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(Theme.textSecondary)
                         }
@@ -55,7 +55,7 @@ public struct JobDetailView: View {
                 
                 // Pipeline Progress
                 VStack(alignment: .leading, spacing: Spacing.sm) {
-                    Text("Pipeline Stage")
+                    Text("pipeline stage")
                         .font(.headline)
                         .foregroundStyle(Theme.textPrimary)
                         .padding(.horizontal)
@@ -68,23 +68,23 @@ public struct JobDetailView: View {
                     // Detailed Timing & Progress
                     MusicCard {
                         VStack(alignment: .leading, spacing: Spacing.sm) {
-                            LabeledContent("Created", value: job.createdAt.formatted(date: .abbreviated, time: .shortened))
+                            LabeledContent("created", value: job.createdAt.formatted(date: .abbreviated, time: .shortened))
                             if let started = job.startedAt {
-                                LabeledContent("Started", value: started.formatted(date: .abbreviated, time: .shortened))
+                                LabeledContent("started", value: started.formatted(date: .abbreviated, time: .shortened))
                             }
                             if let finished = job.finishedAt {
-                                LabeledContent("Finished", value: finished.formatted(date: .abbreviated, time: .shortened))
+                                LabeledContent("finished", value: finished.formatted(date: .abbreviated, time: .shortened))
                                 if let started = job.startedAt {
                                     let duration = finished.timeIntervalSince(started)
-                                    LabeledContent("Duration", value: String(format: "%.1fs", duration))
+                                    LabeledContent("duration", value: String(format: "%.1fs", duration))
                                 }
                             }
                             if let hint = job.progressHint {
-                                LabeledContent("Progress", value: hint)
+                                LabeledContent("progress", value: hint)
                             }
-                            LabeledContent("Added Tracks", value: "\(job.addedTracks.count)")
+                            LabeledContent("added tracks", value: "\(job.addedTracks.count)")
                             if let exitCode = job.exitCode {
-                                LabeledContent("Exit Code", value: "\(exitCode)")
+                                LabeledContent("exit code", value: "\(exitCode)")
                             }
                         }
                         .font(.caption)
@@ -94,7 +94,7 @@ public struct JobDetailView: View {
                 
                 // Navidrome Verification Status
                 VStack(alignment: .leading, spacing: Spacing.sm) {
-                    Text("Navidrome Library Verification")
+                    Text("Navidrome library check")
                         .font(.headline)
                         .foregroundStyle(Theme.textPrimary)
                         .padding(.horizontal)
@@ -106,13 +106,13 @@ public struct JobDetailView: View {
                                 .foregroundStyle(job.navidrome?.verified == true ? Theme.success : Theme.info)
                             
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(job.navidrome?.verified == true ? "Verified in Navidrome" : "Auto-discovery in progress")
+                                Text(job.navidrome?.verified == true ? "verified in Navidrome" : "auto-discovery in progress")
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(Theme.textPrimary)
                                 
                                 Text(job.navidrome?.verified == true
-                                     ? "Tracks indexed and playable in your library"
-                                     : "Navidrome polls your music folder; awaiting index cycle")
+                                     ? "tracks are indexed and playable in your library"
+                                     : "Navidrome polls your music folder; awaiting its next index pass")
                                     .font(.caption)
                                     .foregroundStyle(Theme.textSecondary)
                             }
@@ -126,7 +126,7 @@ public struct JobDetailView: View {
                 // Output Files (AddedTrack[])
                 if !job.addedTracks.isEmpty {
                     VStack(alignment: .leading, spacing: Spacing.sm) {
-                        Text("Output Files (\(job.addedTracks.count))")
+                        Text("output files (\(job.addedTracks.count))")
                             .font(.headline)
                             .foregroundStyle(Theme.textPrimary)
                             .padding(.horizontal)
@@ -159,12 +159,12 @@ public struct JobDetailView: View {
                 
                 // Execution Logs (fetched from the backend)
                 VStack(alignment: .leading, spacing: Spacing.sm) {
-                    DisclosureGroup("Execution Logs & Output (Detailed)", isExpanded: $isShowingLogs) {
+                    DisclosureGroup("execution logs & output (detailed)", isExpanded: $isShowingLogs) {
                         VStack(alignment: .leading, spacing: Spacing.sm) {
                             if isLoadingLogs {
                                 HStack(spacing: Spacing.sm) {
                                     ProgressView().tint(Theme.accent)
-                                    Text("Loading logs…")
+                                    Text("loading logs…")
                                         .font(.caption)
                                         .foregroundStyle(Theme.textSecondary)
                                 }
@@ -178,14 +178,14 @@ public struct JobDetailView: View {
                                     Button {
                                         Task { await loadLogs() }
                                     } label: {
-                                        Label("Refresh", systemImage: "arrow.clockwise")
+                                        Label("refresh", systemImage: "arrow.clockwise")
                                             .font(.caption.weight(.semibold))
                                     }
                                     .foregroundStyle(Theme.accent)
                                 }
                                 ForEach(Array(logEntries.enumerated()), id: \.offset) { _, entry in
                                     HStack(alignment: .top, spacing: Spacing.sm) {
-                                        Text(entry.source.uppercased())
+                                        Text(entry.source.lowercased())
                                             .font(.system(size: 9, weight: .bold))
                                             .foregroundStyle(sourceColor(entry.source))
                                             .frame(width: 56, alignment: .leading)
@@ -226,7 +226,7 @@ public struct JobDetailView: View {
                                 }
                                 
                                 if (job.stdoutTail ?? "").isEmpty && (job.stderrTail ?? "").isEmpty {
-                                    Text(logsError ?? "No output captured for this job yet.")
+                                    Text(logsError ?? "no output captured for this job yet.")
                                         .font(.caption)
                                         .foregroundStyle(Theme.textSecondary)
                                 }
@@ -251,7 +251,7 @@ public struct JobDetailView: View {
                         } label: {
                             HStack {
                                 Image(systemName: "xmark.circle")
-                                Text("Cancel Job")
+                                Text("cancel job")
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, Spacing.sm)
@@ -264,7 +264,7 @@ public struct JobDetailView: View {
                         } label: {
                             HStack {
                                 Image(systemName: "arrow.clockwise")
-                                Text("Retry Job")
+                                Text("retry job")
                             }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, Spacing.sm)
@@ -278,7 +278,7 @@ public struct JobDetailView: View {
             .padding(.vertical)
         }
         .background(Theme.background)
-        .navigationTitle("Job Details")
+        .navigationTitle("job details")
         .navigationBarTitleDisplayMode(.inline)
     }
     
@@ -290,7 +290,7 @@ public struct JobDetailView: View {
         logEntries = entries
         isLoadingLogs = false
         if entries.isEmpty && !appState.isServerOnline {
-            logsError = "Server offline — cannot load logs."
+            logsError = "server offline — cannot load logs."
         }
     }
     

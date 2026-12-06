@@ -10,15 +10,15 @@ public enum AppleMusicURLError: LocalizedError, Equatable, Sendable {
     public var errorDescription: String? {
         switch self {
         case .invalidURL:
-            return "The provided string is not a valid URL."
+            return "that isn't a valid url."
         case .invalidHost(let host):
-            return "Host '\(host)' is not recognized as Apple Music. Expected 'music.apple.com'."
+            return "host '\(host)' isn't Apple Music — expected 'music.apple.com'."
         case .unsupportedResourceType(let type):
-            return "Resource type '\(type)' is not supported for import. Supported types: album, song, playlist, artist."
+            return "can't import '\(type)'. supported: album, song, playlist, artist."
         case .missingIdentifier:
-            return "The Apple Music URL is missing a valid resource ID."
+            return "that Apple Music url has no resource id."
         case .missingStorefront:
-            return "The Apple Music URL is missing a storefront code (e.g. 'us')."
+            return "that Apple Music url has no storefront code (like 'us')."
         }
     }
 }

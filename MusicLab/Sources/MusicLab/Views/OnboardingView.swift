@@ -15,11 +15,11 @@ public struct OnboardingView: View {
                 VStack(spacing: Spacing.md) {
                     AppLogoView(size: 84)
                     
-                    Text("Welcome to Music Lab")
+                    Text("welcome to musiclab")
                         .font(.title.weight(.bold))
                         .foregroundStyle(Theme.textPrimary)
                     
-                    Text("Connect to your backend to search Apple Music and import into Navidrome.")
+                    Text("connect to your backend to search Apple Music and import into Navidrome.")
                         .font(.subheadline)
                         .foregroundStyle(Theme.textSecondary)
                         .multilineTextAlignment(.center)
@@ -29,7 +29,7 @@ public struct OnboardingView: View {
                 
                 // Connection fields
                 VStack(alignment: .leading, spacing: Spacing.lg) {
-                    field(label: "Backend URL (Tailscale or LAN)") {
+                    field(label: "backend url (Tailscale or LAN)") {
                         TextField("http://your-backend-host:3001", text: $appState.serverConfig.backendUrl)
                             .textInputAutocapitalization(.never)
                             .disableAutocorrection(true)
@@ -38,7 +38,7 @@ public struct OnboardingView: View {
                     
                     VStack(alignment: .leading, spacing: Spacing.xs) {
                         HStack {
-                            Text("API Bearer Token")
+                            Text("api bearer token")
                                 .font(.caption)
                                 .foregroundStyle(Theme.textSecondary)
                             Spacer()
@@ -52,15 +52,15 @@ public struct OnboardingView: View {
                         }
                         
                         if isShowingToken {
-                            TextField("Enter 32+ character bearer token", text: $appState.serverConfig.bearerToken)
+                            TextField("enter 32+ character bearer token", text: $appState.serverConfig.bearerToken)
                                 .textInputAutocapitalization(.never)
                                 .disableAutocorrection(true)
                         } else {
-                            SecureField("Enter 32+ character bearer token", text: $appState.serverConfig.bearerToken)
+                            SecureField("enter 32+ character bearer token", text: $appState.serverConfig.bearerToken)
                         }
                     }
                     
-                    field(label: "Navidrome URL (optional)") {
+                    field(label: "Navidrome url (optional)") {
                         TextField("https://your-navidrome-host:4533", text: $appState.serverConfig.navidromeUrl)
                             .textInputAutocapitalization(.never)
                             .disableAutocorrection(true)
@@ -71,7 +71,7 @@ public struct OnboardingView: View {
                     HStack(spacing: Spacing.sm) {
                         if appState.isCheckingServer {
                             ProgressView().tint(Theme.info)
-                            Text("Checking connection…")
+                            Text("checking connection…")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(Theme.info)
                         } else if appState.isServerOnline {
@@ -99,7 +99,7 @@ public struct OnboardingView: View {
                     Button {
                         appState.testAndCompleteOnboarding()
                     } label: {
-                        Text(appState.isCheckingServer ? "Testing…" : "Test & Continue")
+                        Text(appState.isCheckingServer ? "testing…" : "test & continue")
                             .font(.headline.weight(.bold))
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
@@ -112,7 +112,7 @@ public struct OnboardingView: View {
                     Button {
                         appState.skipOnboarding()
                     } label: {
-                        Text("Set up later in Settings")
+                        Text("set up later in settings")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Theme.textSecondary)
                     }

@@ -22,7 +22,7 @@ public struct LibraryView: View {
                                 .foregroundStyle(Theme.accent)
                             
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Navidrome Music Library")
+                                Text("Navidrome music library")
                                     .font(.headline)
                                     .foregroundStyle(Theme.textPrimary)
                                 
@@ -38,21 +38,21 @@ public struct LibraryView: View {
                             HStack(spacing: 4) {
                                 if appState.isCheckingServer {
                                     ProgressView().tint(Theme.info)
-                                    Text("Checking")
+                                    Text("checking")
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(Theme.info)
                                 } else if appState.isServerOnline {
                                     Circle()
                                         .fill(Theme.success)
                                         .frame(width: 8, height: 8)
-                                    Text("Connected")
+                                    Text("connected")
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(Theme.success)
                                 } else {
                                     Circle()
                                         .fill(Theme.warning)
                                         .frame(width: 8, height: 8)
-                                    Text("Offline")
+                                    Text("offline")
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(Theme.warning)
                                 }
@@ -71,7 +71,7 @@ public struct LibraryView: View {
                             .padding(.vertical, Spacing.xs)
                         
                         HStack {
-                            Text("Verified via backend → OpenSubsonic")
+                            Text("verified via backend → OpenSubsonic")
                                 .font(.caption)
                                 .foregroundStyle(Theme.textTertiary)
                             
@@ -80,7 +80,7 @@ public struct LibraryView: View {
                             if let navidromeUrl = URL(string: appState.serverConfig.navidromeUrl), !appState.serverConfig.navidromeUrl.isEmpty {
                                 Link(destination: navidromeUrl) {
                                     HStack(spacing: 2) {
-                                        Text("Open Web UI")
+                                        Text("open web ui")
                                         Image(systemName: "arrow.up.right")
                                     }
                                     .font(.caption.weight(.semibold))
@@ -93,7 +93,7 @@ public struct LibraryView: View {
                     
                     // Verified Items List
                     VStack(alignment: .leading, spacing: Spacing.sm) {
-                        Text("Verified Imports (\(verifiedJobs.count))")
+                        Text("verified imports (\(verifiedJobs.count))")
                             .font(.title3.weight(.bold))
                             .foregroundStyle(Theme.textPrimary)
                             .padding(.horizontal)
@@ -111,9 +111,9 @@ public struct LibraryView: View {
                         if !appState.isServerOnline {
                                 EmptyStateView(
                                     iconName: "server.rack",
-                                    title: "Not Connected",
-                                    message: "Connect to your server in Settings to view your library and verified imports.",
-                                    actionTitle: "Configure Connection",
+                                    title: "not connected",
+                                    message: "connect to your server in settings to see your library and verified imports.",
+                                    actionTitle: "configure connection",
                                     action: {
                                         appState.selectedTab = .settings
                                     }
@@ -121,9 +121,9 @@ public struct LibraryView: View {
                             } else {
                                 EmptyStateView(
                                     iconName: "music.note.list",
-                                    title: "No Imports Verified Yet",
-                                    message: "When download jobs complete and are verified in Navidrome, they will appear here.",
-                                    actionTitle: "Go to Search",
+                                    title: "no verified imports yet",
+                                    message: "when a download finishes and is confirmed in Navidrome, it'll show up here.",
+                                    actionTitle: "go to search",
                                     action: {
                                         appState.selectedTab = .search
                                     }
@@ -150,7 +150,7 @@ public struct LibraryView: View {
                                                         .lineLimit(1)
                                                     
                                                     HStack(spacing: Spacing.xs) {
-                                                        Text("Verified in Navidrome")
+                                                        Text("verified in Navidrome")
                                                             .font(.caption)
                                                             .foregroundStyle(Theme.success)
                                                         
@@ -162,7 +162,7 @@ public struct LibraryView: View {
                                                     }
                                                     
                                                     if let finished = job.finishedAt {
-                                                        Text("Completed \(finished.formatted(date: .abbreviated, time: .shortened))")
+                                                        Text("completed \(finished.formatted(date: .abbreviated, time: .shortened))")
                                                             .font(.caption2)
                                                             .foregroundStyle(Theme.textTertiary)
                                                     }
@@ -186,7 +186,7 @@ public struct LibraryView: View {
                 .padding(.vertical)
             }
             .background(Theme.background)
-            .navigationTitle("Library")
+            .navigationTitle("library")
         }
     }
 }

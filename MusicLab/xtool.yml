@@ -1,4 +1,4 @@
 version: 1
-bundleID: com.example.MusicLab
+bundleID: com.nbz.MusicLab
 infoPath: Resources/Info.plist
 iconPath: Resources/AppIcon.png

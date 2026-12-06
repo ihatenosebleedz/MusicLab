@@ -5,11 +5,11 @@ public struct StageLadderView: View {
     public let job: Job
     
     private let steps: [(id: Int, title: String, icon: String)] = [
-        (0, "Resolve", "magnifyingglass"),
-        (1, "Download", "arrow.down"),
-        (2, "Tag & Lyrics", "tag"),
+        (0, "resolve", "magnifyingglass"),
+        (1, "download", "arrow.down"),
+        (2, "tag & lyrics", "tag"),
         (3, "Navidrome", "arrow.triangle.2.circlepath"),
-        (4, "Verified", "checkmark.shield")
+        (4, "verified", "checkmark.shield")
     ]
     
     public init(job: Job) {

@@ -2,10 +2,19 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>CFBundleIdentifier</key>
+    <string>com.nbz.MusicLab</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
     <key>NSAppTransportSecurity</key>
     <dict>
-        <key>NSAllowsLocalNetworking</key>
-        <true/>
+        <!-- NSAllowsArbitraryLoads must be the ONLY key here: Apple ignores it
+             whenever NSAllowsLocalNetworking (or the media/web-content
+             variants) is present, which silently re-enables ATS and rejects
+             plain-HTTP self-hosted servers. MusicLab only talks to the user's
+             own server, so the blanket key is intended. -->
         <key>NSAllowsArbitraryLoads</key>
         <true/>
     </dict>
@@ -39,7 +48,7 @@
             <key>CFBundleTypeRole</key>
             <string>Editor</string>
             <key>CFBundleURLName</key>
-            <string>com.example.MusicLab</string>
+            <string>com.nbz.MusicLab</string>
             <key>CFBundleURLSchemes</key>
             <array>
                 <string>musiclab</string>

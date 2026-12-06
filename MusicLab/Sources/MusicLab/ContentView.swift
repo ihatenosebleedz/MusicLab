@@ -8,6 +8,12 @@ public struct ContentView: View {
     public var body: some View {
         ZStack(alignment: .bottom) {
             TabView(selection: $appState.selectedTab) {
+                DiscoverView()
+                    .tabItem {
+                        Label(AppTab.discover.title, systemImage: AppTab.discover.iconName)
+                    }
+                    .tag(AppTab.discover)
+                
                 SearchView()
                     .tabItem {
                         Label(AppTab.search.title, systemImage: AppTab.search.iconName)
@@ -58,7 +64,7 @@ public struct ContentView: View {
                 ArtistDetailView(artistId: artist.id, artistName: artist.name)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("Done") {
+                            Button("done") {
                                 appState.artistPromptItem = nil
                             }
                         }

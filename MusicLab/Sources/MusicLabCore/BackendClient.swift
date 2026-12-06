@@ -13,15 +13,15 @@ public enum BackendClientError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .invalidURL:
-            return "Invalid backend URL."
+            return "invalid backend url."
         case .unauthorized:
-            return "Unauthorized: Bearer token is invalid or missing."
+            return "unauthorized: bearer token is invalid or missing."
         case .httpError(let code, let msg):
-            return "Backend error (\(code)): \(msg)"
+            return "backend error (\(code)): \(msg)"
         case .decodingError(let msg):
-            return "Failed to parse response: \(msg)"
+            return "couldn't parse the response: \(msg)"
         case .networkError(let msg):
-            return "Network connection error: \(msg)"
+            return "network error: \(msg)"
         }
     }
 }
@@ -48,7 +48,7 @@ public actor BackendClient {
         }
         
         guard http.statusCode == 200 else {
-            throw BackendClientError.httpError(statusCode: http.statusCode, message: "Health check returned \(http.statusCode)")
+            throw BackendClientError.httpError(statusCode: http.statusCode, message: "health check returned \(http.statusCode)")
         }
         
         do {
@@ -258,5 +258,150 @@ public actor BackendClient {
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.timeoutInterval = 8.0
         return request
+    }
+
+    private func authorizedRequest(url: URL, token: String, method: String, body: Data?) -> URLRequest {
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = body
+        request.timeoutInterval = 10.0
+        return request
+    }
+
+    // MARK: - Monitor API
+
+    /// Fetch current monitoring status.
+    public func fetchMonitorStatus(baseUrl: String, token: String) async throws -> MonitorStatus {
+        let url = try monitorURL(baseUrl, path: "status")
+        let (data, response) = try await session.data(for: authorizedRequest(url: url, token: token))
+        try checkResponse(response, data: data)
+        return try decode(MonitorStatus.self, from: data)
+    }
+
+    /// Fetch monitoring settings.
+    public func fetchMonitorSettings(baseUrl: String, token: String) async throws -> MonitorSettings {
+        let url = try monitorURL(baseUrl, path: "settings")
+        let (data, response) = try await session.data(for: authorizedRequest(url: url, token: token))
+        try checkResponse(response, data: data)
+        return try decode(MonitorSettings.self, from: data)
+    }
+
+    /// Update monitoring settings. Partial update — only include fields you want to change.
+    public func updateMonitorSettings(baseUrl: String, token: String, update: MonitorSettingsUpdate) async throws -> MonitorSettings {
+        let url = try monitorURL(baseUrl, path: "settings")
+        let body = try JSONEncoder().encode(update)
+        let (data, response) = try await session.data(for: authorizedRequest(url: url, token: token, method: "PUT", body: body))
+        try checkResponse(response, data: data)
+        return try decode(MonitorSettings.self, from: data)
+    }
+
+    /// Fetch watched artist list.
+    public func fetchMonitorArtists(baseUrl: String, token: String) async throws -> [MonitorArtist] {
+        let url = try monitorURL(baseUrl, path: "artists")
+        let (data, response) = try await session.data(for: authorizedRequest(url: url, token: token))
+        try checkResponse(response, data: data)
+        let resp = try decode(MonitorArtistsResponse.self, from: data)
+        return resp.artists
+    }
+
+    /// Fetch live top-10 ranking from Maloja.
+    public func fetchMonitorTop10(baseUrl: String, token: String) async throws -> [MonitorTop10Artist] {
+        let url = try monitorURL(baseUrl, path: "artists/top10")
+        var req = authorizedRequest(url: url, token: token)
+        req.timeoutInterval = 15.0
+        let (data, response) = try await session.data(for: req)
+        try checkResponse(response, data: data)
+        let resp = try decode(MonitorTop10Response.self, from: data)
+        return resp.artists
+    }
+
+    /// Add a manual artist to the watchlist.
+    public func addMonitorArtist(baseUrl: String, token: String, request: AddMonitorArtistRequest) async throws -> MonitorArtist {
+        let url = try monitorURL(baseUrl, path: "artists")
+        let body = try JSONEncoder().encode(request)
+        var req = authorizedRequest(url: url, token: token, method: "POST", body: body)
+        req.timeoutInterval = 15.0
+        let (data, response) = try await session.data(for: req)
+        try checkResponse(response, data: data)
+        let resp = try decode(AddMonitorArtistResponse.self, from: data)
+        return resp.artist
+    }
+
+    /// Remove a manual artist from the watchlist.
+    public func removeMonitorArtist(baseUrl: String, token: String, artistId: String) async throws {
+        let url = try monitorURL(baseUrl, path: "artists/\(artistId)")
+        let (data, response) = try await session.data(for: authorizedRequest(url: url, token: token, method: "DELETE", body: nil))
+        try checkResponse(response, data: data)
+    }
+
+    /// Fetch detected releases.
+    public func fetchMonitorReleases(baseUrl: String, token: String, unseenOnly: Bool = false) async throws -> [MonitorRelease] {
+        let cleanBase = baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        var components = URLComponents(string: "\(cleanBase)/monitor/releases")!
+        if unseenOnly { components.queryItems = [URLQueryItem(name: "unseen", value: "true")] }
+        guard let url = components.url else { throw BackendClientError.invalidURL }
+        let (data, response) = try await session.data(for: authorizedRequest(url: url, token: token))
+        try checkResponse(response, data: data)
+        let resp = try decode(MonitorReleasesResponse.self, from: data)
+        return resp.releases
+    }
+
+    /// Mark a release as seen or dismissed.
+    public func patchMonitorRelease(baseUrl: String, token: String, releaseId: String, seen: Bool? = nil, dismissed: Bool? = nil) async throws {
+        let url = try monitorURL(baseUrl, path: "releases/\(releaseId)")
+        var bodyDict: [String: Bool] = [:]
+        if let seen = seen { bodyDict["seen"] = seen }
+        if let dismissed = dismissed { bodyDict["dismissed"] = dismissed }
+        let body = try JSONEncoder().encode(bodyDict)
+        let (data, response) = try await session.data(for: authorizedRequest(url: url, token: token, method: "PATCH", body: body))
+        try checkResponse(response, data: data)
+    }
+
+    /// Trigger a manual monitoring check (non-blocking on the server).
+    public func triggerMonitorCheck(baseUrl: String, token: String) async throws -> MonitorCheckResult {
+        let url = try monitorURL(baseUrl, path: "check")
+        let (data, response) = try await session.data(for: authorizedRequest(url: url, token: token, method: "POST", body: nil))
+        try checkResponse(response, data: data)
+        return try decode(MonitorCheckResult.self, from: data)
+    }
+
+    /// Poll the status of an in-progress or completed check.
+    public func fetchMonitorCheckStatus(baseUrl: String, token: String, checkId: String) async throws -> MonitorCheckStatus {
+        let url = try monitorURL(baseUrl, path: "check/\(checkId)/status")
+        let (data, response) = try await session.data(for: authorizedRequest(url: url, token: token))
+        try checkResponse(response, data: data)
+        return try decode(MonitorCheckStatus.self, from: data)
+    }
+
+    // MARK: - Private helpers
+
+    private func monitorURL(_ baseUrl: String, path: String) throws -> URL {
+        let cleanBase = baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let url = URL(string: "\(cleanBase)/monitor/\(path)") else {
+            throw BackendClientError.invalidURL
+        }
+        return url
+    }
+
+    private func checkResponse(_ response: URLResponse, data: Data) throws {
+        guard let http = response as? HTTPURLResponse else {
+            throw BackendClientError.networkError("Non-HTTP response")
+        }
+        if http.statusCode == 401 { throw BackendClientError.unauthorized }
+        guard (200..<300).contains(http.statusCode) else {
+            let msg = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
+            throw BackendClientError.httpError(statusCode: http.statusCode, message: msg)
+        }
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+        do {
+            let decoder = JSONDecoder()
+            return try decoder.decode(type, from: data)
+        } catch {
+            throw BackendClientError.decodingError(error.localizedDescription)
+        }
     }
 }

@@ -21,6 +21,11 @@ struct MusicLabApp: App {
             .onOpenURL { url in
                 appState.handleIncomingURL(url)
             }
+            .onChange(of: appState.hasCompletedOnboarding) { _, completed in
+                if completed {
+                    appState.executePendingSearchIfNeeded()
+                }
+            }
         }
     }
 }

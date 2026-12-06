@@ -15,21 +15,36 @@ public struct ArtistPromptData: Identifiable, Sendable {
     }
 }
 
+/// A catalog search requested by a deep link. The unique `id` lets the UI
+/// consume each request exactly once, even if it arrives before `SearchView`
+/// is on screen.
+public struct PendingSearchRequest: Identifiable, Equatable, Sendable {
+    public let id: UUID
+    public let term: String
+
+    public init(term: String) {
+        self.id = UUID()
+        self.term = term
+    }
+}
+
 public enum AppTab: Int, CaseIterable, Identifiable {
     case search = 0
     case queue = 1
     case library = 2
     case settings = 3
+    case discover = 4
     
     public var id: Int { rawValue }
     
     public var title: String {
         switch self {
         
-        case .search: return "Download"
-        case .queue: return "Queue"
-        case .library: return "Library"
-        case .settings: return "Settings"
+        case .search: return "download"
+        case .discover: return "discover"
+        case .queue: return "queue"
+        case .library: return "library"
+        case .settings: return "settings"
         }
     }
     
@@ -37,6 +52,7 @@ public enum AppTab: Int, CaseIterable, Identifiable {
         switch self {
         
         case .search: return "arrow.down.circle"
+        case .discover: return "sparkles"
         case .queue: return "list.bullet"
         case .library: return "music.note.list"
         case .settings: return "gearshape"
@@ -52,7 +68,7 @@ public final class AppState: ObservableObject {
     @Published public var serverConfig: ServerConfig = .default
     @Published public var isServerOnline: Bool = false
     @Published public var isCheckingServer: Bool = false
-    @Published public var serverStatusMessage: String = "Not connected"
+    @Published public var serverStatusMessage: String = "not connected"
     @Published public var isSubmitting: Bool = false
     /// Import destinations advertised by the server (`GET /destinations`).
     @Published public var destinations: [BackendDestination] = []
@@ -75,6 +91,8 @@ public final class AppState: ObservableObject {
     @Published public var isSearching: Bool = false
     @Published public var searchErrorMessage: String? = nil
     private let searchDebouncer = SearchDebouncer()
+    /// Deep-linked search waiting to be consumed by `SearchView`.
+    @Published public var pendingSearchRequest: PendingSearchRequest? = nil
     
     public enum ToastKind: Sendable {
         case success, error, info
@@ -132,7 +150,7 @@ public final class AppState: ObservableObject {
     /// The human-readable label for the current destination choice.
     public var selectedDestinationLabel: String {
         guard let id = selectedDestinationId else {
-            return destinations.first(where: { $0.isDefault })?.id ?? "Server default"
+            return destinations.first(where: { $0.isDefault })?.id ?? "server default"
         }
         return id
     }
@@ -166,7 +184,7 @@ public final class AppState: ObservableObject {
                     self?.notifyOnCompletion = granted
                     UserDefaults.standard.set(granted, forKey: DefaultsKey.notifyOnCompletion)
                     if !granted {
-                        self?.showToast("Notifications not permitted in iOS Settings", kind: .info)
+                        self?.showToast("notifications aren't permitted in settings", kind: .info)
                     }
                 }
             }
@@ -221,7 +239,7 @@ public final class AppState: ObservableObject {
         isSubmitting = true
         defer { isSubmitting = false }
         guard isServerOnline, !serverConfig.bearerToken.isEmpty else {
-            showToast("Server offline — connect in Settings to import", kind: .info)
+            showToast("server's offline — connect in settings to import", kind: .info)
             return
         }
         Task {
@@ -234,9 +252,9 @@ public final class AppState: ObservableObject {
                     destinationId: selectedDestinationId
                 )
                 await self.refreshJobsFromBackend()
-                self.showToast("Submitted '\(item.title)' to server")
+                self.showToast("submitted '\(item.title)' to the server")
             } catch {
-                self.showToast("Submission failed: \(error.localizedDescription)", kind: .error)
+                self.showToast("couldn't submit: \(error.localizedDescription)", kind: .error)
             }
         }
     }
@@ -245,7 +263,7 @@ public final class AppState: ObservableObject {
     public func submitBatchImports(items: [CatalogItem]) {
         guard !items.isEmpty else { return }
         guard isServerOnline, !serverConfig.bearerToken.isEmpty else {
-            showToast("Server offline — connect in Settings to import", kind: .info)
+            showToast("server's offline — connect in settings to import", kind: .info)
             return
         }
         Task {
@@ -265,7 +283,7 @@ public final class AppState: ObservableObject {
                 }
             }
             await self.refreshJobsFromBackend()
-            self.showToast("Queued \(queuedCount) albums for download")
+            self.showToast("queued \(queuedCount) albums")
         }
     }
     
@@ -281,16 +299,16 @@ public final class AppState: ObservableObject {
             let typeName = parsed.effectiveResourceType.rawValue
             
             if parsed.effectiveResourceType == .artist {
-                let rawName = parsed.slug?.replacingOccurrences(of: "-", with: " ").capitalized ?? "Artist \(parsed.effectiveIdentifier)"
+                let rawName = parsed.slug?.replacingOccurrences(of: "-", with: " ").capitalized ?? "artist \(parsed.effectiveIdentifier)"
                 self.artistPromptItem = ArtistPromptData(id: parsed.effectiveIdentifier, name: rawName)
                 return
             }
             
-            let label = parsed.slug?.replacingOccurrences(of: "-", with: " ").capitalized ?? "Item \(parsed.effectiveIdentifier)"
-            let itemName = "\(typeName.capitalized): \(label)"
+            let label = parsed.slug?.replacingOccurrences(of: "-", with: " ").capitalized ?? "item \(parsed.effectiveIdentifier)"
+            let itemName = "\(typeName): \(label)"
             
             guard isServerOnline, !serverConfig.bearerToken.isEmpty else {
-                showToast("Server offline — connect in Settings to import this \(typeName)", kind: .info)
+                showToast("server's offline — connect in settings to import this \(typeName)", kind: .info)
                 return
             }
             
@@ -304,22 +322,22 @@ public final class AppState: ObservableObject {
                         destinationId: selectedDestinationId
                     )
                     await self.refreshJobsFromBackend()
-                    self.showToast("Submitted \(typeName) to server")
+                    self.showToast("submitted \(typeName) to the server")
                 } catch {
-                    self.showToast("Server import failed: \(error.localizedDescription)", kind: .error)
+                    self.showToast("import failed: \(error.localizedDescription)", kind: .error)
                 }
             }
         } catch let urlError as AppleMusicURLError {
-            showToast("Error: \(urlError.localizedDescription)", kind: .error)
+            showToast("\(urlError.localizedDescription)", kind: .error)
         } catch {
-            showToast("Invalid Apple Music URL: \(error.localizedDescription)", kind: .error)
+            showToast("invalid Apple Music url: \(error.localizedDescription)", kind: .error)
         }
     }
     
     /// Handles incoming deep links (e.g. musiclab://import?url=...) from Shortcuts or the Share Sheet.
     public func handleIncomingURL(_ url: URL) {
         guard let deepLink = MusicLabDeepLink.parse(url) else {
-            showToast("Unrecognized deep link", kind: .error)
+            showToast("unrecognized deep link", kind: .error)
             return
         }
         
@@ -336,7 +354,22 @@ public final class AppState: ObservableObject {
                     self.submitUrlImport(url: appleMusicUrl)
                 }
             }
+        case .search(let term):
+            // Queue the request even during onboarding. `SearchView` consumes
+            // it exactly once; if onboarding isn't done yet the app calls
+            // `executePendingSearchIfNeeded()` after it completes.
+            pendingSearchRequest = PendingSearchRequest(term: term)
+            if hasCompletedOnboarding {
+                selectedTab = .search
+            }
         }
+    }
+
+    /// Navigate to the search tab for a request received during onboarding.
+    /// The request itself stays queued until `SearchView` consumes it.
+    public func executePendingSearchIfNeeded() {
+        guard hasCompletedOnboarding, pendingSearchRequest != nil else { return }
+        selectedTab = .search
     }
     
     /// Immediate search (submit, filter change, explicit action).
@@ -381,7 +414,7 @@ public final class AppState: ObservableObject {
             let authStatus = await authService.requestAccess()
             if Task.isCancelled { return }
             if authStatus != .authorized {
-                searchErrorMessage = "Apple Music access denied. Enable access in Settings > Privacy & Security > Apple Music."
+                searchErrorMessage = "Apple Music access denied. enable it in settings > privacy & security > Apple Music."
             }
         }
 
@@ -417,19 +450,19 @@ public final class AppState: ObservableObject {
         } catch {
             if Task.isCancelled { return }
             searchResults = []
-            searchErrorMessage = "Live catalog lookup unavailable: \(error.localizedDescription)"
+            searchErrorMessage = "live catalog lookup unavailable: \(error.localizedDescription)"
             isSearching = false
         }
         #else
         searchResults = []
-        searchErrorMessage = "Apple Music catalog search is not available in this build environment."
+        searchErrorMessage = "Apple Music catalog search isn't available in this build."
         isSearching = false
         #endif
     }
     
     public func cancelJob(id: String) {
         guard isServerOnline, !serverConfig.bearerToken.isEmpty else {
-            showToast("Server offline — cannot cancel right now", kind: .info)
+            showToast("server's offline — can't cancel right now", kind: .info)
             return
         }
         Task {
@@ -440,9 +473,9 @@ public final class AppState: ObservableObject {
                     jobId: id
                 )
                 await self.refreshJobsFromBackend()
-                self.showToast("Job cancelled on server")
+                self.showToast("job cancelled on the server")
             } catch {
-                self.showToast("Failed to cancel job: \(error.localizedDescription)", kind: .error)
+                self.showToast("couldn't cancel the job: \(error.localizedDescription)", kind: .error)
             }
         }
     }
@@ -450,7 +483,7 @@ public final class AppState: ObservableObject {
     public func retryJob(id: String) {
         guard let job = jobs.first(where: { $0.id == id }) else { return }
         guard isServerOnline, !serverConfig.bearerToken.isEmpty else {
-            showToast("Server offline — cannot retry right now", kind: .info)
+            showToast("server's offline — can't retry right now", kind: .info)
             return
         }
         Task {
@@ -463,9 +496,9 @@ public final class AppState: ObservableObject {
                     destinationId: selectedDestinationId
                 )
                 await self.refreshJobsFromBackend()
-                self.showToast("Retry queued as a new job")
+                self.showToast("retry queued as a new job")
             } catch {
-                self.showToast("Retry failed: \(error.localizedDescription)", kind: .error)
+                self.showToast("retry failed: \(error.localizedDescription)", kind: .error)
             }
         }
     }
@@ -476,7 +509,7 @@ public final class AppState: ObservableObject {
             dismissedJobIds.insert(j.id)
         }
         jobs.removeAll { $0.state == .completed || $0.state == .cancelled }
-        showToast("Cleared finished jobs")
+        showToast("cleared finished jobs")
     }
     
     public func testServerConnection() {
@@ -489,7 +522,7 @@ public final class AppState: ObservableObject {
     @discardableResult
     public func checkServerConnection() async -> Bool {
         isCheckingServer = true
-        serverStatusMessage = "Checking \(serverConfig.backendUrl)..."
+        serverStatusMessage = "checking \(serverConfig.backendUrl)..."
         
         defer {
             isCheckingServer = false
@@ -502,14 +535,14 @@ public final class AppState: ObservableObject {
             self.serverConfig.isConnected = true
             self.serverConfig.lastChecked = Date()
             let amdlStatus = health.services?.amdl?.available == true ? "amdl ready" : "amdl unavailable"
-            self.serverStatusMessage = "Online (v\(health.version), \(amdlStatus))"
+            self.serverStatusMessage = "online (v\(health.version), \(amdlStatus))"
             await self.loadDestinations()
             await self.refreshJobsFromBackend()
             return true
         } catch {
             self.isServerOnline = false
             self.serverConfig.isConnected = false
-            self.serverStatusMessage = "Unreachable: \(error.localizedDescription)"
+            self.serverStatusMessage = "unreachable: \(error.localizedDescription)"
             return false
         }
     }
@@ -583,7 +616,7 @@ public final class AppState: ObservableObject {
     private func postCompletionNotification(for job: Job) {
         #if canImport(UserNotifications)
         let content = UNMutableNotificationContent()
-        content.title = "Download Complete"
+        content.title = "download complete"
         content.body = "\(job.name) is ready in your library."
         content.sound = .default
         let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 0.1, repeats: false)
@@ -661,7 +694,7 @@ public final class AppState: ObservableObject {
     
     public func saveConfig() {
         persistConfig()
-        showToast("Settings saved")
+        showToast("settings saved")
     }
     
     /// Marks first-run setup complete and persists the entered config.

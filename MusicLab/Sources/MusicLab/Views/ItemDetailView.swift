@@ -39,7 +39,7 @@ public struct ItemDetailView: View {
                     }
                     
                     VStack(alignment: .leading, spacing: Spacing.xs) {
-                        Text(item.type.displayName.uppercased())
+                        Text(item.type.displayName)
                             .font(.system(size: 11, weight: .bold))
                             .foregroundStyle(Theme.accent)
                         
@@ -59,7 +59,7 @@ public struct ItemDetailView: View {
                         }
                         
                         if let releaseDate = item.releaseDate {
-                            Text("Released \(releaseDate)")
+                            Text("released \(releaseDate)")
                                 .font(.caption)
                                 .foregroundStyle(Theme.textTertiary)
                         }
@@ -74,7 +74,7 @@ public struct ItemDetailView: View {
                     HStack {
                         Image(systemName: appState.isSubmitting ? "hourglass" : "arrow.down.circle.fill")
                             .font(.headline)
-                        Text(appState.isSubmitting ? "Submitting..." : "Import to Navidrome")
+                        Text(appState.isSubmitting ? "submitting..." : "import to Navidrome")
                             .font(.headline)
                     }
                     .frame(maxWidth: .infinity)
@@ -90,7 +90,7 @@ public struct ItemDetailView: View {
                 // Track list (if album or playlist)
                 if !item.tracks.isEmpty {
                     VStack(alignment: .leading, spacing: Spacing.sm) {
-                        Text("Tracks (\(item.tracks.count))")
+                        Text("tracks (\(item.tracks.count))")
                             .font(.headline)
                             .foregroundStyle(Theme.textPrimary)
                             .padding(.horizontal)
@@ -148,7 +148,7 @@ public struct ItemDetailView: View {
                 
                 // URL info footer
                 VStack(alignment: .leading, spacing: Spacing.xs) {
-                    Text("Apple Music Reference")
+                    Text("Apple Music reference")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Theme.textSecondary)
                     
