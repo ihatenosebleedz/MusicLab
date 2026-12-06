@@ -302,6 +302,16 @@ const stmts = {
     FROM jobs
     WHERE id = ?
   `),
+
+  deleteFinishedJobs: db.prepare(`
+    DELETE FROM jobs
+    WHERE state IN ('completed', 'cancelled')
+  `),
+
+  deleteJobById: db.prepare(`
+    DELETE FROM jobs
+    WHERE id = ? AND state IN ('completed', 'failed', 'cancelled')
+  `),
 };
 
 // ── Public API ───────────────────────────────────────────────────────────────
@@ -394,6 +404,24 @@ export function insertTracks(jobId, tracks) {
     db.exec('ROLLBACK;');
     throw err;
   }
+}
+
+/**
+ * Delete completed and cancelled jobs (and their tracks). Active and failed jobs are untouched.
+ * @returns {number} number of jobs removed
+ */
+export function deleteFinishedJobs() {
+  const result = stmts.deleteFinishedJobs.run();
+  return Number(result.changes ?? 0);
+}
+
+/**
+ * Delete a single finished/failed/cancelled job by ID.
+ * @returns {number} number of jobs removed (0 or 1)
+ */
+export function deleteJobById(id) {
+  const result = stmts.deleteJobById.run(id);
+  return Number(result.changes ?? 0);
 }
 
 /** Get all in-progress jobs (used at startup for restart recovery). */

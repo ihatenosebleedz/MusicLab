@@ -15,13 +15,13 @@ public enum AccentOption: String, CaseIterable, Identifiable, Codable, Sendable 
 
     public var label: String {
         switch self {
-        case .musicRed: return "music red"
-        case .pride:    return "pride"
-        case .blue:     return "blue"
-        case .green:    return "green"
-        case .purple:   return "purple"
-        case .orange:   return "orange"
-        case .indigo:   return "indigo"
+        case .musicRed: return "Music Red"
+        case .pride:    return "Pride"
+        case .blue:     return "Blue"
+        case .green:    return "Green"
+        case .purple:   return "Purple"
+        case .orange:   return "Orange"
+        case .indigo:   return "Indigo"
         }
     }
 
@@ -79,6 +79,17 @@ public enum AccentOption: String, CaseIterable, Identifiable, Codable, Sendable 
                          Color(red: 0.369, green: 0.361, blue: 0.902)],
                 startPoint: .topLeading, endPoint: .bottomTrailing)
         }
+    }
+}
+
+private struct AccentOptionKey: EnvironmentKey {
+    static let defaultValue: AccentOption = .musicRed
+}
+
+public extension EnvironmentValues {
+    var accentOption: AccentOption {
+        get { self[AccentOptionKey.self] }
+        set { self[AccentOptionKey.self] = newValue }
     }
 }
 
@@ -175,5 +186,58 @@ public extension View {
     /// Applies a color-tinted, flat background (badges / chips / buttons).
     func tintedGlass(_ tint: Color, in shape: some Shape) -> some View {
         modifier(TintedSurfaceModifier(tint: tint, shape: shape))
+    }
+}
+
+// MARK: - Reusable Button Styles
+
+/// Standardized button style for primary, secondary, and destructive actions.
+/// Provides consistent press feedback, disabled appearance, and reduced-motion support.
+public struct MusicButtonStyle: ButtonStyle {
+    public enum Variant {
+        case primary
+        case success
+        case destructive
+    }
+
+    public let variant: Variant
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accentOption) private var accentOption
+
+    public init(_ variant: Variant = .primary) {
+        self.variant = variant
+    }
+
+    private var backgroundColor: Color {
+        switch variant {
+        case .primary: return accentOption.color
+        case .success: return Theme.success
+        case .destructive: return Theme.error.opacity(0.14)
+        }
+    }
+
+    private var foregroundColor: Color {
+        switch variant {
+        case .primary, .success: return .white
+        case .destructive: return Theme.error
+        }
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(foregroundColor)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, Spacing.md)
+            .padding(.horizontal, Spacing.lg)
+            .background(
+                backgroundColor,
+                in: RoundedRectangle(cornerRadius: CornerRadius.md, style: .continuous)
+            )
+            .opacity(isEnabled ? (configuration.isPressed ? 0.84 : 1.0) : 0.45)
+            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.985 : 1.0))
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
     }
 }

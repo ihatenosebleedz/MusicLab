@@ -3,13 +3,14 @@ import MusicLabCore
 
 public struct QueueView: View {
     @EnvironmentObject private var appState: AppState
+    @Environment(\.accentOption) private var accentOption
     @State private var selectedFilter: QueueFilter = .all
     
     public enum QueueFilter: String, CaseIterable, Identifiable {
-        case all = "all"
-        case active = "active"
-        case completed = "completed"
-        case failed = "failed"
+        case all = "All"
+        case active = "Active"
+        case completed = "Completed"
+        case failed = "Failed"
         
         public var id: String { rawValue }
     }
@@ -33,7 +34,7 @@ public struct QueueView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 // Segmented filter picker
-                Picker("filter", selection: $selectedFilter) {
+                Picker("Filter", selection: $selectedFilter) {
                     ForEach(QueueFilter.allCases) { filter in
                         Text(filter.rawValue).tag(filter)
                     }
@@ -54,9 +55,9 @@ public struct QueueView: View {
                     if !appState.isServerOnline {
                         EmptyStateView(
                             iconName: "server.rack",
-                            title: "not connected",
-                            message: "connect to your server to see your download queue.",
-                            actionTitle: "configure connection",
+                            title: "Not Connected",
+                            message: "Connect to your server to see your download queue.",
+                            actionTitle: "Configure Connection",
                             action: {
                                 appState.selectedTab = .settings
                             }
@@ -64,14 +65,25 @@ public struct QueueView: View {
                     } else {
                         EmptyStateView(
                             iconName: "arrow.down.circle",
-                            title: "no jobs in the queue",
+                            title: "No Jobs in the Queue",
                             message: selectedFilter == .all
-                                ? "nothing queued. search for music to import."
-                                : "no jobs matching filter '\(selectedFilter.rawValue)'."
+                                ? "Nothing queued. Search for music to import."
+                                : "No jobs matching filter '\(selectedFilter.rawValue)'."
                         )
                     }
                 } else {
                     List {
+                        if !appState.isServerOnline {
+                            Section {
+                                BackendUnavailableCard(
+                                    serverUrl: appState.serverConfig.backendUrl.isEmpty ? "your server" : appState.serverConfig.backendUrl,
+                                    onSettingsTapped: { appState.selectedTab = .settings }
+                                )
+                                .listRowInsets(EdgeInsets())
+                                .listRowBackground(Color.clear)
+                            }
+                        }
+
                         ForEach(filteredJobs) { job in
                             NavigationLink(destination: JobDetailView(job: job)) {
                                 VStack(alignment: .leading, spacing: Spacing.sm) {
@@ -82,8 +94,8 @@ public struct QueueView: View {
                                                 .foregroundStyle(Theme.textPrimary)
                                                 .lineLimit(1)
                                             
-                                            Text(job.type)
-                                                .font(.system(size: 10, weight: .bold))
+                                            Text(job.type.capitalized)
+                                                .font(.caption2.weight(.bold))
                                                 .foregroundStyle(Theme.textSecondary)
                                         }
                                         
@@ -101,21 +113,15 @@ public struct QueueView: View {
                                     if job.state.isActive && (job.progressPercent != nil || job.speedText != nil) {
                                         DownloadProgressView(job: job)
                                             .padding(.top, 2)
+                                    } else if job.state == .failed {
+                                        Text(job.error?.message ?? job.progressHint ?? "Download failed")
+                                            .font(.caption)
+                                            .foregroundStyle(Theme.error)
+                                            .lineLimit(2)
                                     } else if let hint = job.progressHint {
                                         Text(hint)
                                             .font(.caption)
-                                            .foregroundStyle(Theme.accent)
-                                    }
-                                    
-                                    if job.state == .completed {
-                                        HStack(spacing: Spacing.xs) {
-                                            Image(systemName: "checkmark.shield.fill")
-                                                .foregroundStyle(Theme.success)
-                                                .font(.caption)
-                                            Text("verified in Navidrome")
-                                                .font(.caption)
-                                                .foregroundStyle(Theme.textSecondary)
-                                        }
+                                            .foregroundStyle(accentOption.color)
                                     }
                                 }
                                 .padding(.vertical, Spacing.xs)
@@ -125,30 +131,41 @@ public struct QueueView: View {
                                     Button(role: .destructive) {
                                         appState.cancelJob(id: job.id)
                                     } label: {
-                                        Label("cancel", systemImage: "xmark.circle")
+                                        Label("Cancel", systemImage: "xmark.circle")
                                     }
-                                } else if job.state == .failed {
-                                    Button {
-                                        appState.retryJob(id: job.id)
+                                } else {
+                                    Button(role: .destructive) {
+                                        appState.dismissJob(id: job.id)
                                     } label: {
-                                        Label("retry", systemImage: "arrow.clockwise")
+                                        Label("Dismiss", systemImage: "trash")
                                     }
-                                    .tint(Theme.accent)
+
+                                    if job.state == .failed {
+                                        Button {
+                                            appState.retryJob(id: job.id)
+                                        } label: {
+                                            Label("Retry", systemImage: "arrow.clockwise")
+                                        }
+                                        .tint(accentOption.color)
+                                    }
                                 }
                             }
                         }
                     }
                     .listStyle(.insetGrouped)
+                    .refreshable {
+                        await appState.refreshJobsFromBackend()
+                    }
                 }
             }
             .background(Theme.background)
-            .navigationTitle("download queue")
+            .navigationTitle("Download Queue")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         appState.clearCompletedJobs()
                     } label: {
-                        Text("clear done")
+                        Text("Clear Done")
                             .font(.subheadline)
                     }
                     .disabled(appState.jobs.filter { $0.state == .completed || $0.state == .cancelled }.isEmpty)

@@ -4,17 +4,21 @@ import MusicLabCore
 public struct ArtistDetailView: View {
     public let artistId: String
     public let artistName: String
+    public let artworkUrl: String?
     @EnvironmentObject private var appState: AppState
+    @Environment(\.accentOption) private var accentOption
     @State private var albums: [CatalogItem] = []
+    @State private var resolvedArtworkUrl: String? = nil
     @State private var isLoading: Bool = false
     @State private var errorMessage: String? = nil
     @State private var showDownloadAllWarning: Bool = false
     @State private var isDownloadingAll: Bool = false
-    @State private var queuedAlbumIds: Set<String> = []
 
-    public init(artistId: String, artistName: String) {
+    public init(artistId: String, artistName: String, artworkUrl: String? = nil) {
         self.artistId = artistId
         self.artistName = artistName
+        self.artworkUrl = artworkUrl
+        _resolvedArtworkUrl = State(initialValue: artworkUrl)
     }
 
     public var body: some View {
@@ -23,20 +27,16 @@ public struct ArtistDetailView: View {
                 // Artist header
                 VStack(alignment: .leading, spacing: Spacing.md) {
                     HStack(alignment: .top, spacing: Spacing.lg) {
-                        RoundedRectangle(cornerRadius: CornerRadius.lg)
-                            .fill(Theme.accentGradient)
-                            .frame(width: 120, height: 120)
-                            .overlay(
-                                Image(systemName: "person.crop.circle")
-                                    .font(.system(size: 44))
-                                    .foregroundStyle(.white)
-                            )
+                        artistAvatar
+                            .frame(width: 112, height: 112)
+                            .clipShape(Circle())
+                            .overlay(Circle().strokeBorder(Theme.cardBorder, lineWidth: 0.5))
                             .shadow(color: Color.black.opacity(0.15), radius: 10, y: 5)
 
                         VStack(alignment: .leading, spacing: Spacing.xs) {
-                            Text("artist")
-                                .font(.system(size: 11, weight: .bold))
-                                .foregroundStyle(Theme.accent)
+                            Text("Artist")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(accentOption.color)
 
                             Text(artistName)
                                 .font(.title2.weight(.bold))
@@ -60,15 +60,10 @@ public struct ArtistDetailView: View {
                         } label: {
                             HStack(spacing: Spacing.xs) {
                                 Image(systemName: "arrow.down.circle.fill")
-                                Text("download all (\(albums.count) albums)")
+                                Text("Download All (\(albums.count) Albums)")
                             }
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(Theme.accent, in: RoundedRectangle(cornerRadius: CornerRadius.md, style: .continuous))
-                            .shadow(color: Theme.accent.opacity(0.3), radius: 8, y: 3)
                         }
+                        .buttonStyle(MusicButtonStyle(.primary))
                         .disabled(isLoading || isDownloadingAll)
                     }
                 }
@@ -76,20 +71,20 @@ public struct ArtistDetailView: View {
 
                 // Albums section
                 VStack(alignment: .leading, spacing: Spacing.sm) {
-                    Text("albums")
+                    Text("Albums")
                         .font(.headline)
                         .foregroundStyle(Theme.textPrimary)
                         .padding(.horizontal)
 
                     if isLoading {
-                        LoadingStateView(message: "loading albums from Apple Music...")
+                        LoadingStateView(message: "Loading albums from Apple Music...")
                     } else if let errorMessage = errorMessage {
-                        ErrorBannerView(title: "error", message: errorMessage)
+                        ErrorBannerView(title: "Error", message: errorMessage)
                     } else if albums.isEmpty {
                         EmptyStateView(
                             iconName: "music.note.list",
-                            title: "no albums found",
-                            message: "this artist has no albums in the Apple Music catalog."
+                            title: "No Albums Found",
+                            message: "This artist has no albums in the Apple Music catalog."
                         )
                     } else {
                         VStack(spacing: 0) {
@@ -102,14 +97,14 @@ public struct ArtistDetailView: View {
                                                     image.resizable().scaledToFill()
                                                 } placeholder: {
                                                     RoundedRectangle(cornerRadius: CornerRadius.sm)
-                                                        .fill(Theme.accentGradient)
+                                                        .fill(accentOption.gradient)
                                                         .frame(width: 50, height: 50)
                                                 }
                                                 .frame(width: 50, height: 50)
                                                 .clipShape(RoundedRectangle(cornerRadius: CornerRadius.sm))
                                             } else {
                                                 RoundedRectangle(cornerRadius: CornerRadius.sm)
-                                                    .fill(Theme.accentGradient)
+                                                    .fill(accentOption.gradient)
                                                     .frame(width: 50, height: 50)
                                             }
 
@@ -130,16 +125,42 @@ public struct ArtistDetailView: View {
                                     .buttonStyle(.plain)
 
                                     // Quick Download Button per Album
-                                    Button {
-                                        queuedAlbumIds.insert(album.id)
-                                        appState.submitImport(item: album)
-                                    } label: {
-                                        Image(systemName: queuedAlbumIds.contains(album.id) ? "checkmark.circle.fill" : "arrow.down.circle")
-                                            .font(.title3)
-                                            .foregroundStyle(queuedAlbumIds.contains(album.id) ? Theme.success : Theme.accent)
+                                    let existingJob = appState.job(forAppleMusicUrl: album.appleMusicUrl)
+                                    if let existingJob, existingJob.state.isActive {
+                                        Button {
+                                            appState.selectedTab = .queue
+                                        } label: {
+                                            ProgressView()
+                                                .controlSize(.small)
+                                                .tint(accentOption.color)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("Downloading \(album.title) — view in queue")
+                                        .padding(.trailing, Spacing.xs)
+                                    } else if existingJob?.state == .completed {
+                                        Button {
+                                            appState.selectedTab = .queue
+                                        } label: {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .font(.title3)
+                                                .foregroundStyle(Theme.success)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("Downloaded \(album.title)")
+                                        .padding(.trailing, Spacing.xs)
+                                    } else {
+                                        Button {
+                                            appState.submitImport(item: album)
+                                        } label: {
+                                            Image(systemName: "arrow.down.circle")
+                                                .font(.title3)
+                                                .foregroundStyle(accentOption.color)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .disabled(appState.isSubmitting)
+                                        .accessibilityLabel("Download \(album.title)")
+                                        .padding(.trailing, Spacing.xs)
                                     }
-                                    .buttonStyle(.plain)
-                                    .padding(.trailing, Spacing.xs)
 
                                     NavigationLink(destination: ItemDetailView(item: album)) {
                                         Image(systemName: "chevron.right")
@@ -167,13 +188,13 @@ public struct ArtistDetailView: View {
         .background(Theme.background)
         .navigationTitle(artistName)
         .navigationBarTitleDisplayMode(.inline)
-        .alert("download all albums?", isPresented: $showDownloadAllWarning) {
-            Button("download all (\(albums.count) albums)", role: .none) {
+        .alert("Download All Albums?", isPresented: $showDownloadAllWarning) {
+            Button("Download All (\(albums.count) Albums)", role: .none) {
                 downloadAllAlbums()
             }
-            Button("cancel", role: .cancel) {}
+            Button("Cancel", role: .cancel) {}
         } message: {
-            Text("this queues \(albums.count) albums by \(artistName). depending on how much that is, it might take a while to download and convert.")
+            Text("This queues \(albums.count) albums by \(artistName). Depending on how much that is, it might take a while to download and convert.")
         }
         .task {
             await loadArtistAlbums()
@@ -183,9 +204,6 @@ public struct ArtistDetailView: View {
     private func downloadAllAlbums() {
         guard !albums.isEmpty else { return }
         isDownloadingAll = true
-        for album in albums {
-            queuedAlbumIds.insert(album.id)
-        }
         appState.submitBatchImports(items: albums)
         appState.selectedTab = .queue
         if appState.artistPromptItem != nil {
@@ -194,11 +212,43 @@ public struct ArtistDetailView: View {
         isDownloadingAll = false
     }
 
+    @ViewBuilder
+    private var artistAvatar: some View {
+        let placeholder = Circle()
+            .fill(accentOption.gradient)
+            .overlay(
+                Image(systemName: "person.crop.circle")
+                    .font(.system(size: 44))
+                    .foregroundStyle(.white)
+            )
+
+        if let urlString = resolvedArtworkUrl, let url = URL(string: urlString) {
+            AsyncImage(url: url) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                placeholder
+            }
+        } else {
+            placeholder
+        }
+    }
+
     private func loadArtistAlbums() async {
         isLoading = true
         errorMessage = nil
+        async let albumsTask = appState.musicClient.fetchArtistAlbums(artistId: artistId)
+        async let artistTask: [CatalogItem]? = resolvedArtworkUrl == nil
+            ? (try? await appState.musicClient.fetchArtists(ids: [artistId]))
+            : nil
+
+        if let artists = await artistTask, let fetchedArt = artists.first?.artworkUrl {
+            await MainActor.run {
+                resolvedArtworkUrl = fetchedArt
+            }
+        }
+
         do {
-            let results = try await appState.musicClient.fetchArtistAlbums(artistId: artistId)
+            let results = try await albumsTask
             await MainActor.run {
                 albums = results
                 isLoading = false

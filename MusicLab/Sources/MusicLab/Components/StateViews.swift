@@ -1,24 +1,28 @@
 import SwiftUI
 
-public struct EmptyStateView: View {
+public struct EmptyStateView<Accessory: View>: View {
     public let iconName: String
     public let title: String
     public let message: String
     public let actionTitle: String?
     public let action: (() -> Void)?
+    private let accessory: Accessory
+    @Environment(\.accentOption) private var accentOption
     
     public init(
         iconName: String,
         title: String,
         message: String,
         actionTitle: String? = nil,
-        action: (() -> Void)? = nil
+        action: (() -> Void)? = nil,
+        @ViewBuilder accessory: () -> Accessory
     ) {
         self.iconName = iconName
         self.title = title
         self.message = message
         self.actionTitle = actionTitle
         self.action = action
+        self.accessory = accessory()
     }
     
     public var body: some View {
@@ -31,6 +35,7 @@ public struct EmptyStateView: View {
             Text(title)
                 .font(.headline)
                 .foregroundStyle(Theme.textPrimary)
+                .multilineTextAlignment(.center)
             
             Text(message)
                 .font(.subheadline)
@@ -45,20 +50,44 @@ public struct EmptyStateView: View {
                         .padding(.horizontal, Spacing.lg)
                         .padding(.vertical, Spacing.sm)
                         .foregroundStyle(.white)
-                        .tintedGlass(Theme.accent.opacity(0.85), in: Capsule())
+                        .tintedGlass(accentOption.color.opacity(0.85), in: Capsule())
                 }
                 .padding(.top, Spacing.sm)
             }
+
+            accessory
+                .padding(.top, Spacing.xs)
         }
         .padding(Spacing.xl)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
+public extension EmptyStateView where Accessory == EmptyView {
+    init(
+        iconName: String,
+        title: String,
+        message: String,
+        actionTitle: String? = nil,
+        action: (() -> Void)? = nil
+    ) {
+        self.init(
+            iconName: iconName,
+            title: title,
+            message: message,
+            actionTitle: actionTitle,
+            action: action
+        ) {
+            EmptyView()
+        }
+    }
+}
+
 public struct LoadingStateView: View {
     public let message: String
+    @Environment(\.accentOption) private var accentOption
     
-    public init(message: String = "loading...") {
+    public init(message: String = "Loading...") {
         self.message = message
     }
     
@@ -66,7 +95,7 @@ public struct LoadingStateView: View {
         VStack(spacing: Spacing.md) {
             ProgressView()
                 .scaleEffect(1.2)
-                .tint(Theme.accent)
+                .tint(accentOption.color)
             
             Text(message)
                 .font(.subheadline)
@@ -82,7 +111,7 @@ public struct ErrorBannerView: View {
     public let retryAction: (() -> Void)?
     
     public init(
-        title: String = "connection error",
+        title: String = "Connection Error",
         message: String,
         retryAction: (() -> Void)? = nil
     ) {
@@ -111,7 +140,7 @@ public struct ErrorBannerView: View {
             
             if let retryAction = retryAction {
                 Button(action: retryAction) {
-                    Text("retry")
+                    Text("Retry")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(Theme.error)
                         .padding(.horizontal, Spacing.sm)
@@ -128,6 +157,7 @@ public struct ErrorBannerView: View {
 public struct BackendUnavailableCard: View {
     public let serverUrl: String
     public let onSettingsTapped: () -> Void
+    @Environment(\.accentOption) private var accentOption
     
     public init(serverUrl: String, onSettingsTapped: @escaping () -> Void) {
         self.serverUrl = serverUrl
@@ -140,13 +170,13 @@ public struct BackendUnavailableCard: View {
                 Image(systemName: "server.rack")
                     .foregroundStyle(Theme.warning)
                 
-                Text("backend host offline")
+                Text("Backend Host Offline")
                     .font(.headline)
                     .foregroundStyle(Theme.textPrimary)
                 
                 Spacer()
                 
-                Text("offline")
+                Text("Offline")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(Theme.warning)
                     .padding(.horizontal, Spacing.sm)
@@ -154,17 +184,17 @@ public struct BackendUnavailableCard: View {
                     .tintedGlass(Theme.warning.opacity(0.4), in: Capsule())
             }
             
-            Text("can't reach the downloader backend at \(serverUrl). check Tailscale and your settings.")
+            Text("Can't reach the downloader backend at \(serverUrl). Check Tailscale and your settings.")
                 .font(.subheadline)
                 .foregroundStyle(Theme.textSecondary)
             
             Button(action: onSettingsTapped) {
                 HStack(spacing: Spacing.xs) {
-                    Text("configure connection")
+                    Text("Configure Connection")
                     Image(systemName: "arrow.right")
                 }
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Theme.accent)
+                .foregroundStyle(accentOption.color)
             }
             .padding(.top, Spacing.xs)
         }

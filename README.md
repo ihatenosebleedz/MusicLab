@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <a href="#features"><img src="https://img.shields.io/badge/iOS-16.0%2B-FA2D4B?logo=apple" alt="iOS 16+"></a>
+  <a href="#features"><img src="https://img.shields.io/badge/iOS-26.0%2B-FA2D4B?logo=apple" alt="iOS 26+"></a>
   <a href="#building-on-linux-no-mac-needed"><img src="https://img.shields.io/badge/Built_on-Linux_via_xtool-blue?logo=linux" alt="Linux xtool"></a>
   <a href="#backend-setup"><img src="https://img.shields.io/badge/Backend-Node.js_22%2B-339933?logo=node.js" alt="Node.js 22+"></a>
   <a href="#backend-setup"><img src="https://img.shields.io/badge/Server-Navidrome_Ready-00A4DC?logo=airplay" alt="Navidrome"></a>
@@ -41,8 +41,9 @@
 - **Real-Time Download Tracking:** Parses downloader stdout live to provide track numbers (`Track x of N`), decryption percent, live throughput, and ETA countdown.
 - **Smart Ordered Playlists:** Automatically resolves public Apple Music playlists, downloads catalog songs into proper artist/album directories, and writes an order-preserving `.m3u8` playlist for Navidrome.
 - **Multi-Library Destination Steering:** Switch between library targets (e.g. `Bryon's Library`, `Elijah's Library`) directly inside app Settings or per import.
-- **Discover Tab:** A native new-music feed up front — featured release, a horizontal carousel of this week's new albums and singles with artwork/dates, and a secondary row of the artists behind them. One tap opens the existing release detail → import flow. Browsing talks straight to Apple's public catalog and works with the backend offline; the feed is cached for 12h to keep requests low.
-- **Sleek SwiftUI Design System:** Dark-mode native interface with custom accent color picker (Apple Music Red, Purple, Cyan, Mint, Orange, Pride), card surfaces, and tactile haptics.
+- **Per-Track & Collection Downloads:** Browse album and playlist tracklists with full pagination beyond 100 tracks (plus personal MusicKit library playlists) and download individual songs or entire releases, with artist profile artwork on artist pages.
+- **Preserved Search & Live Theming:** Native SwiftUI design system with live accent theme switching (`Music Red`, `Pride`, `Blue`, `Green`, `Purple`, `Orange`, `Indigo`) that keeps your search query, filters, results, and navigation intact.
+- **Reliable Notifications & Dev Mode:** Foreground banners, background active-job polling, `BGAppRefreshTask` support, persisted queue cleanup (`Clear Done` / swipe-to-dismiss), and an optional Settings Dev Mode toggle for execution logs.
 - **Built 100% on Linux:** No Mac, Xcode, or Apple Developer hardware needed to develop or build. Compiled using Swift Package Manager and `xtool`.
 
 ---

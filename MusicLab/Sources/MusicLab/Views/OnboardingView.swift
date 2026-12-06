@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// First-run setup. Collects backend + Navidrome connection details and only
+/// First-run setup. Collects backend connection details and only
 /// advances once the backend is verified reachable.
 public struct OnboardingView: View {
     @EnvironmentObject private var appState: AppState
+    @Environment(\.accentOption) private var accentOption
     @State private var isShowingToken: Bool = false
     
     public init() {}
@@ -15,11 +16,11 @@ public struct OnboardingView: View {
                 VStack(spacing: Spacing.md) {
                     AppLogoView(size: 84)
                     
-                    Text("welcome to musiclab")
+                    Text("Welcome to MusicLab")
                         .font(.title.weight(.bold))
                         .foregroundStyle(Theme.textPrimary)
                     
-                    Text("connect to your backend to search Apple Music and import into Navidrome.")
+                    Text("Connect to your backend to search and download from Apple Music.")
                         .font(.subheadline)
                         .foregroundStyle(Theme.textSecondary)
                         .multilineTextAlignment(.center)
@@ -29,16 +30,19 @@ public struct OnboardingView: View {
                 
                 // Connection fields
                 VStack(alignment: .leading, spacing: Spacing.lg) {
-                    field(label: "backend url (Tailscale or LAN)") {
-                        TextField("http://your-backend-host:3001", text: $appState.serverConfig.backendUrl)
+                    field(label: "Backend URL (Tailscale or LAN)") {
+                        TextField("http://your-backend-host:3000", text: $appState.serverConfig.backendUrl)
                             .textInputAutocapitalization(.never)
                             .disableAutocorrection(true)
                             .keyboardType(.URL)
+                            .submitLabel(.next)
                     }
+
+                    Divider()
                     
                     VStack(alignment: .leading, spacing: Spacing.xs) {
                         HStack {
-                            Text("api bearer token")
+                            Text("API Bearer Token")
                                 .font(.caption)
                                 .foregroundStyle(Theme.textSecondary)
                             Spacer()
@@ -47,31 +51,35 @@ public struct OnboardingView: View {
                             } label: {
                                 Image(systemName: isShowingToken ? "eye.slash" : "eye")
                                     .font(.caption)
-                                    .foregroundStyle(Theme.accent)
+                                    .foregroundStyle(accentOption.color)
                             }
+                            .accessibilityLabel(isShowingToken ? "Hide bearer token" : "Show bearer token")
                         }
                         
                         if isShowingToken {
-                            TextField("enter 32+ character bearer token", text: $appState.serverConfig.bearerToken)
+                            TextField("Enter 32+ character bearer token", text: $appState.serverConfig.bearerToken)
                                 .textInputAutocapitalization(.never)
                                 .disableAutocorrection(true)
+                                .submitLabel(.go)
+                                .onSubmit {
+                                    appState.testAndCompleteOnboarding()
+                                }
                         } else {
-                            SecureField("enter 32+ character bearer token", text: $appState.serverConfig.bearerToken)
+                            SecureField("Enter 32+ character bearer token", text: $appState.serverConfig.bearerToken)
+                                .submitLabel(.go)
+                                .onSubmit {
+                                    appState.testAndCompleteOnboarding()
+                                }
                         }
                     }
-                    
-                    field(label: "Navidrome url (optional)") {
-                        TextField("https://your-navidrome-host:4533", text: $appState.serverConfig.navidromeUrl)
-                            .textInputAutocapitalization(.never)
-                            .disableAutocorrection(true)
-                            .keyboardType(.URL)
-                    }
+
+                    Divider()
                     
                     // Status
                     HStack(spacing: Spacing.sm) {
                         if appState.isCheckingServer {
                             ProgressView().tint(Theme.info)
-                            Text("checking connection…")
+                            Text("Checking connection…")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(Theme.info)
                         } else if appState.isServerOnline {
@@ -99,20 +107,15 @@ public struct OnboardingView: View {
                     Button {
                         appState.testAndCompleteOnboarding()
                     } label: {
-                        Text(appState.isCheckingServer ? "testing…" : "test & continue")
-                            .font(.headline.weight(.bold))
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, Spacing.md)
-                            .tintedGlass(Theme.accent.opacity(0.9), in: RoundedRectangle(cornerRadius: CornerRadius.md, style: .continuous))
+                        Text(appState.isCheckingServer ? "Testing…" : "Test & Continue")
                     }
+                    .buttonStyle(MusicButtonStyle(.primary))
                     .disabled(appState.isCheckingServer || appState.serverConfig.backendUrl.isEmpty || appState.serverConfig.bearerToken.isEmpty)
-                    .opacity(appState.serverConfig.backendUrl.isEmpty || appState.serverConfig.bearerToken.isEmpty ? 0.5 : 1)
                     
                     Button {
                         appState.skipOnboarding()
                     } label: {
-                        Text("set up later in settings")
+                        Text("Set up later in Settings")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Theme.textSecondary)
                     }

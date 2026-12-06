@@ -13,15 +13,15 @@ public enum BackendClientError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .invalidURL:
-            return "invalid backend url."
+            return "Invalid backend URL."
         case .unauthorized:
-            return "unauthorized: bearer token is invalid or missing."
+            return "Unauthorized: Bearer token is invalid or missing."
         case .httpError(let code, let msg):
-            return "backend error (\(code)): \(msg)"
+            return "Backend error (\(code)): \(msg)"
         case .decodingError(let msg):
-            return "couldn't parse the response: \(msg)"
+            return "Couldn't parse the response: \(msg)"
         case .networkError(let msg):
-            return "network error: \(msg)"
+            return "Network error: \(msg)"
         }
     }
 }
@@ -32,10 +32,23 @@ public actor BackendClient {
     public init(session: URLSession = .shared) {
         self.session = session
     }
+
+    private func normalizedBase(_ raw: String) -> String {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        while trimmed.hasSuffix("/") {
+            trimmed.removeLast()
+        }
+        if !trimmed.isEmpty,
+           !trimmed.lowercased().hasPrefix("http://"),
+           !trimmed.lowercased().hasPrefix("https://") {
+            trimmed = "http://\(trimmed)"
+        }
+        return trimmed
+    }
     
     public func checkHealth(baseUrl: String) async throws -> BackendHealthResponse {
-        let cleanBase = baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let url = URL(string: "\(cleanBase)/health") else {
+        let cleanBase = normalizedBase(baseUrl)
+        guard !cleanBase.isEmpty, let url = URL(string: "\(cleanBase)/health") else {
             throw BackendClientError.invalidURL
         }
         
@@ -48,7 +61,7 @@ public actor BackendClient {
         }
         
         guard http.statusCode == 200 else {
-            throw BackendClientError.httpError(statusCode: http.statusCode, message: "health check returned \(http.statusCode)")
+            throw BackendClientError.httpError(statusCode: http.statusCode, message: "Health check returned \(http.statusCode)")
         }
         
         do {
@@ -59,13 +72,13 @@ public actor BackendClient {
     }
     
     public func fetchJobs(baseUrl: String, token: String, status: String? = nil) async throws -> [BackendJobSummary] {
-        let cleanBase = baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let cleanBase = normalizedBase(baseUrl)
         var components = URLComponents(string: "\(cleanBase)/jobs")
         if let status = status {
             components?.queryItems = [URLQueryItem(name: "status", value: status)]
         }
         
-        guard let url = components?.url else {
+        guard !cleanBase.isEmpty, let url = components?.url else {
             throw BackendClientError.invalidURL
         }
         
@@ -96,8 +109,8 @@ public actor BackendClient {
     }
     
     public func fetchJob(baseUrl: String, token: String, jobId: String) async throws -> BackendJobDetail {
-        let cleanBase = baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let url = URL(string: "\(cleanBase)/jobs/\(jobId)") else {
+        let cleanBase = normalizedBase(baseUrl)
+        guard !cleanBase.isEmpty, let url = URL(string: "\(cleanBase)/jobs/\(jobId)") else {
             throw BackendClientError.invalidURL
         }
         
@@ -127,8 +140,8 @@ public actor BackendClient {
     }
     
     public func submitJob(baseUrl: String, token: String, appleMusicUrl: String, name: String? = nil, destinationId: String? = nil) async throws -> BackendJobDetail {
-        let cleanBase = baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let url = URL(string: "\(cleanBase)/jobs") else {
+        let cleanBase = normalizedBase(baseUrl)
+        guard !cleanBase.isEmpty, let url = URL(string: "\(cleanBase)/jobs") else {
             throw BackendClientError.invalidURL
         }
         
@@ -163,8 +176,8 @@ public actor BackendClient {
     }
     
     public func cancelJob(baseUrl: String, token: String, jobId: String) async throws -> JobCancelResponse {
-        let cleanBase = baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let url = URL(string: "\(cleanBase)/jobs/\(jobId)/cancel") else {
+        let cleanBase = normalizedBase(baseUrl)
+        guard !cleanBase.isEmpty, let url = URL(string: "\(cleanBase)/jobs/\(jobId)/cancel") else {
             throw BackendClientError.invalidURL
         }
         
@@ -193,11 +206,31 @@ public actor BackendClient {
             throw BackendClientError.decodingError(error.localizedDescription)
         }
     }
+
+    /// Removes completed and cancelled jobs from the server queue (`DELETE /jobs/done`).
+    public func clearDoneJobs(baseUrl: String, token: String) async throws {
+        let cleanBase = normalizedBase(baseUrl)
+        guard !cleanBase.isEmpty, let url = URL(string: "\(cleanBase)/jobs/done") else {
+            throw BackendClientError.invalidURL
+        }
+        let (data, response) = try await session.data(for: authorizedRequest(url: url, token: token, method: "DELETE", body: nil))
+        try checkResponse(response, data: data)
+    }
+
+    /// Removes a single finished job from the server queue (`DELETE /jobs/:id`).
+    public func deleteJob(baseUrl: String, token: String, jobId: String) async throws {
+        let cleanBase = normalizedBase(baseUrl)
+        guard !cleanBase.isEmpty, let url = URL(string: "\(cleanBase)/jobs/\(jobId)") else {
+            throw BackendClientError.invalidURL
+        }
+        let (data, response) = try await session.data(for: authorizedRequest(url: url, token: token, method: "DELETE", body: nil))
+        try checkResponse(response, data: data)
+    }
     
     /// Fetches the server's configured import destinations (id + default).
     public func fetchDestinations(baseUrl: String, token: String) async throws -> DestinationsResponse {
-        let cleanBase = baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let url = URL(string: "\(cleanBase)/destinations") else {
+        let cleanBase = normalizedBase(baseUrl)
+        guard !cleanBase.isEmpty, let url = URL(string: "\(cleanBase)/destinations") else {
             throw BackendClientError.invalidURL
         }
         
@@ -226,8 +259,10 @@ public actor BackendClient {
         source: String? = nil,
         limit: Int = 500
     ) async throws -> LogsResponse {
-        let cleanBase = baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        var components = URLComponents(string: "\(cleanBase)/logs")!
+        let cleanBase = normalizedBase(baseUrl)
+        guard !cleanBase.isEmpty, var components = URLComponents(string: "\(cleanBase)/logs") else {
+            throw BackendClientError.invalidURL
+        }
         var items: [URLQueryItem] = []
         if let jobId { items.append(URLQueryItem(name: "jobId", value: jobId)) }
         if let source { items.append(URLQueryItem(name: "source", value: source)) }
@@ -338,8 +373,10 @@ public actor BackendClient {
 
     /// Fetch detected releases.
     public func fetchMonitorReleases(baseUrl: String, token: String, unseenOnly: Bool = false) async throws -> [MonitorRelease] {
-        let cleanBase = baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        var components = URLComponents(string: "\(cleanBase)/monitor/releases")!
+        let cleanBase = normalizedBase(baseUrl)
+        guard !cleanBase.isEmpty, var components = URLComponents(string: "\(cleanBase)/monitor/releases") else {
+            throw BackendClientError.invalidURL
+        }
         if unseenOnly { components.queryItems = [URLQueryItem(name: "unseen", value: "true")] }
         guard let url = components.url else { throw BackendClientError.invalidURL }
         let (data, response) = try await session.data(for: authorizedRequest(url: url, token: token))
@@ -378,8 +415,8 @@ public actor BackendClient {
     // MARK: - Private helpers
 
     private func monitorURL(_ baseUrl: String, path: String) throws -> URL {
-        let cleanBase = baseUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let url = URL(string: "\(cleanBase)/monitor/\(path)") else {
+        let cleanBase = normalizedBase(baseUrl)
+        guard !cleanBase.isEmpty, let url = URL(string: "\(cleanBase)/monitor/\(path)") else {
             throw BackendClientError.invalidURL
         }
         return url

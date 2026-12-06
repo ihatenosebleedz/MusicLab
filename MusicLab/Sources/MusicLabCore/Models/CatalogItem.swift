@@ -10,10 +10,10 @@ public enum CatalogType: String, Codable, CaseIterable, Identifiable, Sendable {
     
     public var displayName: String {
         switch self {
-        case .song: return "song"
-        case .album: return "album"
-        case .playlist: return "playlist"
-        case .artist: return "artist"
+        case .song: return "Song"
+        case .album: return "Album"
+        case .playlist: return "Playlist"
+        case .artist: return "Artist"
         }
     }
     
@@ -34,6 +34,7 @@ public struct TrackItem: Identifiable, Codable, Hashable, Sendable {
     public let artistName: String
     public let durationSeconds: Int
     public let isExplicit: Bool
+    public let appleMusicUrl: String?
     
     public init(
         id: String = UUID().uuidString,
@@ -41,7 +42,8 @@ public struct TrackItem: Identifiable, Codable, Hashable, Sendable {
         title: String,
         artistName: String,
         durationSeconds: Int,
-        isExplicit: Bool = false
+        isExplicit: Bool = false,
+        appleMusicUrl: String? = nil
     ) {
         self.id = id
         self.trackNumber = trackNumber
@@ -49,6 +51,7 @@ public struct TrackItem: Identifiable, Codable, Hashable, Sendable {
         self.artistName = artistName
         self.durationSeconds = durationSeconds
         self.isExplicit = isExplicit
+        self.appleMusicUrl = appleMusicUrl
     }
     
     public var formattedDuration: String {

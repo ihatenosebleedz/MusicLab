@@ -27,3 +27,7 @@ data/
 todo.md
 PROJECT_STATUS.md
 
+# Python cache
+**/__pycache__/
+*.pyc
+

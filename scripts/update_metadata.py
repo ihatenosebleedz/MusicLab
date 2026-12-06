@@ -78,7 +78,7 @@ def update_source_json(source_path, version, ipa_size, notes, date_str, docs_pat
         "localizedDescription": release_notes,
         "downloadURL": download_url,
         "size": ipa_size,
-        "minOSVersion": "16.0"
+        "minOSVersion": "26.0"
     }
     
     # Prepend newer version so latest is always at index 0

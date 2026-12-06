@@ -5,6 +5,7 @@ import MusicLabCore
 /// and ETA. Renders nothing when the job has no progress data yet.
 public struct DownloadProgressView: View {
     public let job: Job
+    @Environment(\.accentOption) private var accentOption
 
     public init(job: Job) {
         self.job = job
@@ -19,7 +20,7 @@ public struct DownloadProgressView: View {
             VStack(alignment: .leading, spacing: Spacing.xs) {
                 if let percent = job.progressPercent {
                     ProgressView(value: percent, total: 100)
-                        .tint(Theme.accent)
+                        .tint(accentOption.color)
                         .animation(.easeOut(duration: 0.5), value: percent)
                 }
 
@@ -53,7 +54,7 @@ public struct DownloadProgressView: View {
                 .foregroundStyle(Theme.textSecondary)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("download progress")
+            .accessibilityLabel("Download progress")
             .accessibilityValue(accessibilityValue)
         }
     }

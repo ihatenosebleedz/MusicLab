@@ -2,18 +2,13 @@ import SwiftUI
 
 public struct ContentView: View {
     @EnvironmentObject private var appState: AppState
+    @Environment(\.accentOption) private var accentOption
     
     public init() {}
     
     public var body: some View {
         ZStack(alignment: .bottom) {
             TabView(selection: $appState.selectedTab) {
-                DiscoverView()
-                    .tabItem {
-                        Label(AppTab.discover.title, systemImage: AppTab.discover.iconName)
-                    }
-                    .tag(AppTab.discover)
-                
                 SearchView()
                     .tabItem {
                         Label(AppTab.search.title, systemImage: AppTab.search.iconName)
@@ -27,19 +22,13 @@ public struct ContentView: View {
                     .badge(appState.activeJobsCount > 0 ? appState.activeJobsCount : 0)
                     .tag(AppTab.queue)
                 
-                LibraryView()
-                    .tabItem {
-                        Label(AppTab.library.title, systemImage: AppTab.library.iconName)
-                    }
-                    .tag(AppTab.library)
-                
                 SettingsView()
                     .tabItem {
                         Label(AppTab.settings.title, systemImage: AppTab.settings.iconName)
                     }
                     .tag(AppTab.settings)
             }
-            .tint(Theme.accent)
+            .tint(accentOption.color)
             
             // Floating toast notification overlay
             if let toast = appState.importFeedbackToast {
@@ -57,6 +46,10 @@ public struct ContentView: View {
                 .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
                 .padding(.bottom, 64)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
+                .onTapGesture {
+                    appState.importFeedbackToast = nil
+                }
+                .accessibilityAddTraits(.isStaticText)
             }
         }
         .sheet(item: $appState.artistPromptItem) { artist in
@@ -64,12 +57,14 @@ public struct ContentView: View {
                 ArtistDetailView(artistId: artist.id, artistName: artist.name)
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
-                            Button("done") {
+                            Button("Done") {
                                 appState.artistPromptItem = nil
                             }
                         }
                     }
             }
+            .environment(\.accentOption, accentOption)
+            .tint(accentOption.color)
         }
         .sensoryFeedback(trigger: appState.importFeedbackToast) { _, newValue in
             guard newValue != nil else { return nil }

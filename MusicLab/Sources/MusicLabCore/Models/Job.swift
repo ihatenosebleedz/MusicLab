@@ -15,15 +15,15 @@ public enum JobState: String, Codable, CaseIterable, Identifiable, Sendable {
     
     public var displayName: String {
         switch self {
-        case .queued: return "queued"
-        case .resolving: return "resolving url"
-        case .downloading: return "downloading"
-        case .processing: return "processing audio"
-        case .waitingForNavidrome: return "waiting for Navidrome"
-        case .verifying: return "verifying in library"
-        case .completed: return "verified & complete"
-        case .failed: return "failed"
-        case .cancelled: return "cancelled"
+        case .queued: return "Queued"
+        case .resolving: return "Resolving URL"
+        case .downloading: return "Downloading"
+        case .processing: return "Processing Audio"
+        case .waitingForNavidrome: return "Finalizing"
+        case .verifying: return "Finalizing"
+        case .completed: return "Complete"
+        case .failed: return "Failed"
+        case .cancelled: return "Cancelled"
         }
     }
     
@@ -63,14 +63,14 @@ public enum JobStage: String, Codable, Sendable {
     
     public var displayName: String {
         switch self {
-        case .resolving: return "resolving metadata"
-        case .fetching: return "downloading audio"
-        case .converting: return "transcoding"
-        case .tagging: return "tagging & lyrics"
-        case .moving: return "placing in music folder"
-        case .verifying: return "checking Navidrome"
-        case .done: return "finished"
-        case .error: return "error"
+        case .resolving: return "Resolving metadata"
+        case .fetching: return "Downloading audio"
+        case .converting: return "Transcoding"
+        case .tagging: return "Tagging & lyrics"
+        case .moving: return "Placing in music folder"
+        case .verifying: return "Finalizing"
+        case .done: return "Finished"
+        case .error: return "Error"
         }
     }
     

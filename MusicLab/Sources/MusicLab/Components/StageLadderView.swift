@@ -3,13 +3,13 @@ import MusicLabCore
 
 public struct StageLadderView: View {
     public let job: Job
+    @Environment(\.accentOption) private var accentOption
     
     private let steps: [(id: Int, title: String, icon: String)] = [
-        (0, "resolve", "magnifyingglass"),
-        (1, "download", "arrow.down"),
-        (2, "tag & lyrics", "tag"),
-        (3, "Navidrome", "arrow.triangle.2.circlepath"),
-        (4, "verified", "checkmark.shield")
+        (0, "Resolve", "magnifyingglass"),
+        (1, "Download", "arrow.down"),
+        (2, "Tag & Lyrics", "tag"),
+        (3, "Done", "checkmark.circle")
     ]
     
     public init(job: Job) {
@@ -24,16 +24,12 @@ public struct StageLadderView: View {
             return 0
         case .downloading:
             return 1
-        case .processing:
+        case .processing, .waitingForNavidrome, .verifying:
             return 2
-        case .waitingForNavidrome:
-            return 3
-        case .verifying:
-            return 3
         case .completed:
-            return 4
+            return 3
         case .failed, .cancelled:
-            return job.stage?.stepIndex ?? 0
+            return min(job.stage?.stepIndex ?? 0, 3)
         }
     }
     
@@ -52,7 +48,7 @@ public struct StageLadderView: View {
                             )
                         
                         Text(step.title)
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.caption2.weight(.medium))
                             .foregroundStyle(stepTextColor(for: step.id))
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
@@ -70,6 +66,9 @@ public struct StageLadderView: View {
             }
         }
         .padding(.vertical, Spacing.xs)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Pipeline stage")
+        .accessibilityValue(job.state.displayName)
     }
     
     private func stepCircleColor(for stepIndex: Int) -> Color {
@@ -79,7 +78,7 @@ public struct StageLadderView: View {
         if stepIndex < activeStepIndex || job.state == .completed {
             return Theme.success
         } else if stepIndex == activeStepIndex {
-            return Theme.accent
+            return accentOption.color
         } else {
             return Color(uiColor: .tertiarySystemFill)
         }
@@ -105,7 +104,7 @@ public struct StageLadderView: View {
     
     private func stepTextColor(for stepIndex: Int) -> Color {
         if stepIndex == activeStepIndex {
-            return Theme.accent
+            return accentOption.color
         } else if stepIndex < activeStepIndex || job.state == .completed {
             return Theme.textPrimary
         } else {

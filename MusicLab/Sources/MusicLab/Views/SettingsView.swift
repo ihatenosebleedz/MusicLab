@@ -2,6 +2,8 @@ import SwiftUI
 
 public struct SettingsView: View {
     @EnvironmentObject private var appState: AppState
+    @Environment(\.accentOption) private var accentOption
+    @Environment(\.openURL) private var openURL
     @State private var isShowingToken: Bool = false
     
     public init() {}
@@ -12,7 +14,7 @@ public struct SettingsView: View {
                 // Section: Backend Connection
                 Section {
                     VStack(alignment: .leading, spacing: Spacing.xs) {
-                        Text("backend url (Tailscale or LAN)")
+                        Text("Backend URL (Tailscale or LAN)")
                             .font(.caption)
                             .foregroundStyle(Theme.textSecondary)
                         
@@ -20,11 +22,18 @@ public struct SettingsView: View {
                             .textInputAutocapitalization(.never)
                             .disableAutocorrection(true)
                             .keyboardType(.URL)
+                            .submitLabel(.go)
+                            .onSubmit {
+                                appState.testServerConnection()
+                            }
+                            .onChange(of: appState.serverConfig.backendUrl) { _, _ in
+                                appState.persistDraftConfig()
+                            }
                     }
                     
                     VStack(alignment: .leading, spacing: Spacing.xs) {
                         HStack {
-                            Text("api bearer token")
+                            Text("API Bearer Token")
                                 .font(.caption)
                                 .foregroundStyle(Theme.textSecondary)
                             Spacer()
@@ -33,28 +42,49 @@ public struct SettingsView: View {
                             } label: {
                                 Image(systemName: isShowingToken ? "eye.slash" : "eye")
                                     .font(.caption)
-                                    .foregroundStyle(Theme.accent)
+                                    .foregroundStyle(accentOption.color)
                             }
+                            .accessibilityLabel(isShowingToken ? "Hide bearer token" : "Show bearer token")
                         }
                         
                         if isShowingToken {
-                            TextField("enter 32+ character bearer token", text: $appState.serverConfig.bearerToken)
+                            TextField("Enter 32+ character bearer token", text: $appState.serverConfig.bearerToken)
                                 .textInputAutocapitalization(.never)
                                 .disableAutocorrection(true)
+                                .submitLabel(.go)
+                                .onSubmit {
+                                    appState.testServerConnection()
+                                }
+                                .onChange(of: appState.serverConfig.bearerToken) { _, _ in
+                                    appState.persistDraftConfig()
+                                }
                         } else {
-                            SecureField("enter 32+ character bearer token", text: $appState.serverConfig.bearerToken)
+                            SecureField("Enter 32+ character bearer token", text: $appState.serverConfig.bearerToken)
+                                .submitLabel(.go)
+                                .onSubmit {
+                                    appState.testServerConnection()
+                                }
+                                .onChange(of: appState.serverConfig.bearerToken) { _, _ in
+                                    appState.persistDraftConfig()
+                                }
                         }
                     }
                     
                     // Connection Status & Test Button
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("status:")
-                                .font(.caption)
-                                .foregroundStyle(Theme.textSecondary)
+                            HStack(spacing: Spacing.xs) {
+                                Circle()
+                                    .fill(appState.isCheckingServer ? Theme.info : (appState.isServerOnline ? Theme.success : Theme.warning))
+                                    .frame(width: 8, height: 8)
+                                Text(appState.isCheckingServer ? "Checking..." : (appState.isServerOnline ? "Connected" : "Offline"))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(Theme.textPrimary)
+                            }
                             Text(appState.serverStatusMessage)
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(appState.isServerOnline ? Theme.success : Theme.warning)
+                                .font(.caption2)
+                                .foregroundStyle(Theme.textSecondary)
+                                .lineLimit(2)
                         }
                         
                         Spacer()
@@ -64,14 +94,14 @@ public struct SettingsView: View {
                         } label: {
                             if appState.isCheckingServer {
                                 ProgressView()
-                                    .tint(Theme.accent)
+                                    .tint(accentOption.color)
                             } else {
-                                Text("test connection")
+                                Text("Test Connection")
                                     .font(.caption.weight(.bold))
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, Spacing.sm)
                                     .padding(.vertical, Spacing.xs)
-                                    .tintedGlass(Theme.accent.opacity(0.85), in: Capsule())
+                                    .tintedGlass(accentOption.color.opacity(0.85), in: Capsule())
                             }
                         }
                         .disabled(appState.isCheckingServer)
@@ -79,53 +109,35 @@ public struct SettingsView: View {
                     .padding(.vertical, 2)
                     
                 } header: {
-                    Text("backend server")
+                    Text("Backend Server")
                 } footer: {
-                    Text("the backend orchestrates amdl and serves REST requests over your network.")
+                    Text("Connects over Tailscale or LAN to submit and monitor downloads. Changes save automatically.")
                 }
                 
                 // Section: Download Destination
                 Section {
                     if appState.destinations.isEmpty {
                         Text(appState.isServerOnline
-                             ? "no destinations are configured on the server."
-                             : "connect to the backend to load destinations.")
+                             ? "No destinations are configured on the server."
+                             : "Connect to the backend to load destinations.")
                             .font(.footnote)
                             .foregroundStyle(Theme.textSecondary)
                     } else {
-                        Picker("save downloads to", selection: Binding(
+                        Picker("Save downloads to", selection: Binding(
                             get: { appState.selectedDestinationId },
                             set: { appState.setDestination($0) }
                         )) {
-                            Text("server default").tag(String?.none)
+                            Text("Server Default").tag(String?.none)
                             ForEach(appState.destinations) { destination in
-                                Text(destination.isDefault ? "\(destination.id) (default)" : destination.id)
+                                Text(destination.isDefault ? "\(destination.id) (Default)" : destination.id)
                                     .tag(String?.some(destination.id))
                             }
                         }
                     }
                 } header: {
-                    Text("download destination")
+                    Text("Download Destination")
                 } footer: {
-                    Text("which library on the server receives imports. \"server default\" uses the server's configured destination.")
-                }
-                
-                // Section: Navidrome Music Server
-                Section {
-                    VStack(alignment: .leading, spacing: Spacing.xs) {
-                        Text("Navidrome server url")
-                            .font(.caption)
-                            .foregroundStyle(Theme.textSecondary)
-                        
-                        TextField("https://your-navidrome-host:4533", text: $appState.serverConfig.navidromeUrl)
-                            .textInputAutocapitalization(.never)
-                            .disableAutocorrection(true)
-                            .keyboardType(.URL)
-                    }
-                } header: {
-                    Text("Navidrome server")
-                } footer: {
-                    Text("Navidrome monitors your music folder. the app checks that finished downloads show up in OpenSubsonic.")
+                    Text("Which library on the server receives imports. \"Server Default\" uses the server's configured destination.")
                 }
                 
                 // Section: Appearance (accent picker)
@@ -133,7 +145,7 @@ public struct SettingsView: View {
                     VStack(alignment: .leading, spacing: Spacing.sm) {
                         Text(appState.accentOption.label)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Theme.accent)
+                            .foregroundStyle(accentOption.color)
 
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: Spacing.md) {
@@ -170,59 +182,73 @@ public struct SettingsView: View {
                     }
                     .padding(.vertical, Spacing.xs)
                 } header: {
-                    Text("appearance")
+                    Text("Appearance")
                 } footer: {
-                    Text("sets the accent used for buttons, highlights, and gradients.")
+                    Text("Sets the accent used for buttons, highlights, and gradients.")
                 }
 
                 // Section: Notifications
                 Section {
-                    Toggle("completion notifications", isOn: Binding(
+                    Toggle("Completion Notifications", isOn: Binding(
                         get: { appState.notifyOnCompletion },
                         set: { appState.setNotifyOnCompletion($0) }
                     ))
+                    #if os(iOS)
+                    if appState.isNotificationSystemDenied {
+                        HStack {
+                            Label("Blocked in iOS Settings", systemImage: "bell.slash.fill")
+                                .font(.caption)
+                                .foregroundStyle(Theme.warning)
+                            Spacer()
+                            Button("Open Settings") {
+                                if let url = URL(string: UIApplication.openSettingsURLString) {
+                                    openURL(url)
+                                }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(accentOption.color)
+                        }
+                    }
+                    #endif
                 } header: {
-                    Text("notifications")
+                    Text("Notifications")
                 } footer: {
-                    Text("sends an alert when a download finishes.")
+                    Text("Sends an alert when a download completes or fails, including while the app is open.")
                 }
 
-                // Section: System Architecture Info
-                Section("infrastructure summary") {
-                    LabeledContent("downloader cli", value: "amdl")
-                    LabeledContent("download destination", value: appState.selectedDestinationLabel)
-                    LabeledContent("sidecar files", value: "cover art + .lrc lyrics")
-                    LabeledContent("verification mode", value: "OpenSubsonic polling")
-                    LabeledContent("network mode", value: "lan")
+                // Section: Developer
+                Section {
+                    Toggle("Dev Mode", isOn: Binding(
+                        get: { appState.devMode },
+                        set: { appState.setDevMode($0) }
+                    ))
+                } header: {
+                    Text("Developer")
+                } footer: {
+                    Text("Shows execution logs on job details.")
                 }
-                
+
                 // Section: App Metadata
                 Section {
                     HStack(spacing: Spacing.md) {
                         AppLogoView(size: 54)
                         
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("musiclab")
+                            let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.1.0"
+                            Text("MusicLab")
                                 .font(.headline.weight(.bold))
                                 .foregroundStyle(Theme.textPrimary)
-                            Text("version 1.0.0")
+                            Text("Version \(appVersion)")
                                 .font(.caption)
                                 .foregroundStyle(Theme.textSecondary)
                         }
                     }
                     .padding(.vertical, Spacing.xs)
-                    
-                    LabeledContent("toolchain", value: "xtool (Linux / Darwin SDK 27.1)")
-                    
-                    Button("save configuration") {
-                        appState.saveConfig()
-                    }
-                    .foregroundStyle(Theme.accent)
                 } header: {
-                    Text("about")
+                    Text("About")
                 }
             }
-            .navigationTitle("settings")
+            .navigationTitle("Settings")
         }
     }
 }

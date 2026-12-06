@@ -147,4 +147,64 @@ final class AppleMusicDecoderTests: XCTestCase {
         XCTAssertTrue(items.contains { $0.type == .artist && $0.title == "The Weeknd" })
         XCTAssertTrue(items.contains { $0.type == .album && $0.title == "Starboy" })
     }
+
+    func testResolveAmpNextURLDefaults() {
+        let relative = AppleMusicParsing.resolveAmpNextURL("/v1/catalog/us/playlists/pl.u-123/tracks?offset=100")
+        XCTAssertEqual(relative?.host, "amp-api.music.apple.com")
+        XCTAssertEqual(relative?.path, "/v1/catalog/us/playlists/pl.u-123/tracks")
+        let query = URLComponents(url: relative!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(query.first(where: { $0.name == "offset" })?.value, "100")
+        XCTAssertEqual(query.first(where: { $0.name == "limit" })?.value, "100")
+        XCTAssertEqual(query.first(where: { $0.name == "l" })?.value, "en-US")
+
+        let explicitLimit = AppleMusicParsing.resolveAmpNextURL("/v1/catalog/gb/playlists/pl.u-123/tracks?offset=50&limit=50&l=en-GB")
+        let query2 = URLComponents(url: explicitLimit!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(query2.first(where: { $0.name == "limit" })?.value, "50")
+        XCTAssertEqual(query2.first(where: { $0.name == "l" })?.value, "en-GB")
+    }
+
+    func testParsePaginatedPlaylistTrackCollection() throws {
+        let json = """
+        {
+          "next": "/v1/catalog/us/playlists/pl.u-123/tracks?offset=200",
+          "data": [
+            {
+              "id": "9001",
+              "type": "songs",
+              "attributes": {
+                "name": "Track One Hundred One",
+                "artistName": "Artist A",
+                "trackNumber": 9,
+                "durationInMillis": 195000,
+                "url": "https://music.apple.com/us/album/a/1?i=9001"
+              }
+            },
+            {
+              "id": "9002",
+              "type": "songs",
+              "attributes": {
+                "name": "Track One Hundred Two",
+                "artistName": "Artist B",
+                "trackNumber": 2,
+                "durationInMillis": 210000
+              }
+            }
+          ]
+        }
+        """
+        let page = try AppleMusicParsing.parseTrackCollection(
+            json.data(using: .utf8)!,
+            parentType: .playlist,
+            parentId: "pl.u-123",
+            storefront: "us",
+            startIndex: 101
+        )
+        XCTAssertEqual(page.next, "/v1/catalog/us/playlists/pl.u-123/tracks?offset=200")
+        XCTAssertEqual(page.tracks.count, 2)
+        // Playlists use sequential playlist index rather than source album trackNumber.
+        XCTAssertEqual(page.tracks[0].trackNumber, 101)
+        XCTAssertEqual(page.tracks[0].appleMusicUrl, "https://music.apple.com/us/album/a/1?i=9001")
+        XCTAssertEqual(page.tracks[1].trackNumber, 102)
+        XCTAssertEqual(page.tracks[1].appleMusicUrl, "https://music.apple.com/us/song/9002")
+    }
 }

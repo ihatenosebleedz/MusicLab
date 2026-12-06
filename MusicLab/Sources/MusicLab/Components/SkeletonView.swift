@@ -4,6 +4,7 @@ import SwiftUI
 public struct SkeletonView: View {
     public var cornerRadius: CGFloat
     @State private var phase: CGFloat = -1
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(cornerRadius: CGFloat = CornerRadius.sm) {
         self.cornerRadius = cornerRadius
@@ -13,18 +14,21 @@ public struct SkeletonView: View {
         RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             .fill(Color(uiColor: .tertiarySystemFill))
             .overlay {
-                GeometryReader { geo in
-                    LinearGradient(
-                        colors: [.clear, Color.white.opacity(0.28), .clear],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(width: geo.size.width * 0.55)
-                    .offset(x: phase * geo.size.width)
+                if !reduceMotion {
+                    GeometryReader { geo in
+                        LinearGradient(
+                            colors: [.clear, Color.white.opacity(0.28), .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(width: geo.size.width * 0.55)
+                        .offset(x: phase * geo.size.width)
+                    }
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .onAppear {
+                guard !reduceMotion else { return }
                 withAnimation(.linear(duration: 1.3).repeatForever(autoreverses: false)) {
                     phase = 1.3
                 }

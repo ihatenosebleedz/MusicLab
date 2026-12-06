@@ -4,6 +4,7 @@ import MusicLabCore
 public struct JobDetailView: View {
     public let job: Job
     @EnvironmentObject private var appState: AppState
+    @Environment(\.accentOption) private var accentOption
     @State private var isShowingLogs: Bool = false
     @State private var logEntries: [BackendLogEntry] = []
     @State private var isLoadingLogs: Bool = false
@@ -31,8 +32,8 @@ public struct JobDetailView: View {
                                 .font(.title3.weight(.bold))
                                 .foregroundStyle(Theme.textPrimary)
                             
-                            Text(job.type)
-                                .font(.system(size: 11, weight: .semibold))
+                            Text(job.type.capitalized)
+                                .font(.caption2.weight(.semibold))
                                 .foregroundStyle(Theme.textSecondary)
                         }
                         
@@ -44,18 +45,29 @@ public struct JobDetailView: View {
                     if job.state.isActive && (job.progressPercent != nil || job.speedText != nil) {
                         DownloadProgressView(job: job)
                             .padding(.top, Spacing.xs)
-                    } else if let hint = job.progressHint {
+                    } else if job.state != .failed, let hint = job.progressHint {
                         Text(hint)
                             .font(.subheadline)
-                            .foregroundStyle(Theme.accent)
+                            .foregroundStyle(accentOption.color)
                             .padding(.top, 2)
                     }
                 }
                 .padding(.horizontal)
+
+                if job.state == .failed {
+                    ErrorBannerView(
+                        title: "Download Failed",
+                        message: job.error?.message ?? job.progressHint ?? "An unexpected error occurred during download.",
+                        retryAction: {
+                            appState.retryJob(id: job.id)
+                        }
+                    )
+                    .padding(.horizontal)
+                }
                 
                 // Pipeline Progress
                 VStack(alignment: .leading, spacing: Spacing.sm) {
-                    Text("pipeline stage")
+                    Text("Pipeline Stage")
                         .font(.headline)
                         .foregroundStyle(Theme.textPrimary)
                         .padding(.horizontal)
@@ -68,23 +80,29 @@ public struct JobDetailView: View {
                     // Detailed Timing & Progress
                     MusicCard {
                         VStack(alignment: .leading, spacing: Spacing.sm) {
-                            LabeledContent("created", value: job.createdAt.formatted(date: .abbreviated, time: .shortened))
+                            LabeledContent("Created", value: job.createdAt.formatted(date: .abbreviated, time: .shortened))
                             if let started = job.startedAt {
-                                LabeledContent("started", value: started.formatted(date: .abbreviated, time: .shortened))
+                                LabeledContent("Started", value: started.formatted(date: .abbreviated, time: .shortened))
                             }
                             if let finished = job.finishedAt {
-                                LabeledContent("finished", value: finished.formatted(date: .abbreviated, time: .shortened))
+                                LabeledContent("Finished", value: finished.formatted(date: .abbreviated, time: .shortened))
                                 if let started = job.startedAt {
                                     let duration = finished.timeIntervalSince(started)
-                                    LabeledContent("duration", value: String(format: "%.1fs", duration))
+                                    LabeledContent("Duration", value: String(format: "%.1fs", duration))
                                 }
                             }
                             if let hint = job.progressHint {
-                                LabeledContent("progress", value: hint)
+                                LabeledContent("Progress", value: hint)
                             }
-                            LabeledContent("added tracks", value: "\(job.addedTracks.count)")
+                            LabeledContent("Added Tracks", value: "\(job.addedTracks.count)")
                             if let exitCode = job.exitCode {
-                                LabeledContent("exit code", value: "\(exitCode)")
+                                LabeledContent("Exit Code", value: "\(exitCode)")
+                            }
+                            if let sourceUrl = URL(string: job.url) {
+                                LabeledContent("Source") {
+                                    Link("Open in Apple Music", destination: sourceUrl)
+                                        .foregroundStyle(accentOption.color)
+                                }
                             }
                         }
                         .font(.caption)
@@ -92,41 +110,10 @@ public struct JobDetailView: View {
                     .padding(.horizontal)
                 }
                 
-                // Navidrome Verification Status
-                VStack(alignment: .leading, spacing: Spacing.sm) {
-                    Text("Navidrome library check")
-                        .font(.headline)
-                        .foregroundStyle(Theme.textPrimary)
-                        .padding(.horizontal)
-                    
-                    MusicCard {
-                        HStack(spacing: Spacing.md) {
-                            Image(systemName: job.navidrome?.verified == true ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath")
-                                .font(.title2)
-                                .foregroundStyle(job.navidrome?.verified == true ? Theme.success : Theme.info)
-                            
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(job.navidrome?.verified == true ? "verified in Navidrome" : "auto-discovery in progress")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(Theme.textPrimary)
-                                
-                                Text(job.navidrome?.verified == true
-                                     ? "tracks are indexed and playable in your library"
-                                     : "Navidrome polls your music folder; awaiting its next index pass")
-                                    .font(.caption)
-                                    .foregroundStyle(Theme.textSecondary)
-                            }
-                            
-                            Spacer()
-                        }
-                    }
-                    .padding(.horizontal)
-                }
-                
                 // Output Files (AddedTrack[])
                 if !job.addedTracks.isEmpty {
                     VStack(alignment: .leading, spacing: Spacing.sm) {
-                        Text("output files (\(job.addedTracks.count))")
+                        Text("Output Files (\(job.addedTracks.count))")
                             .font(.headline)
                             .foregroundStyle(Theme.textPrimary)
                             .padding(.horizontal)
@@ -138,8 +125,13 @@ public struct JobDetailView: View {
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(Theme.textPrimary)
                                     
-                                    Text(track.path)
-                                        .font(.caption.monospaced())
+                                    Text("\(track.artist) • \(track.album)")
+                                        .font(.caption)
+                                        .foregroundStyle(Theme.textSecondary)
+                                        .lineLimit(1)
+
+                                    Text(URL(fileURLWithPath: track.path).lastPathComponent)
+                                        .font(.caption2.monospaced())
                                         .foregroundStyle(Theme.textTertiary)
                                         .lineLimit(1)
                                 }
@@ -157,90 +149,92 @@ public struct JobDetailView: View {
                     }
                 }
                 
-                // Execution Logs (fetched from the backend)
-                VStack(alignment: .leading, spacing: Spacing.sm) {
-                    DisclosureGroup("execution logs & output (detailed)", isExpanded: $isShowingLogs) {
-                        VStack(alignment: .leading, spacing: Spacing.sm) {
-                            if isLoadingLogs {
-                                HStack(spacing: Spacing.sm) {
-                                    ProgressView().tint(Theme.accent)
-                                    Text("loading logs…")
+                // Execution Logs (fetched from the backend; visible only in Dev Mode)
+                if appState.devMode {
+                    VStack(alignment: .leading, spacing: Spacing.sm) {
+                        DisclosureGroup("Execution Logs", isExpanded: $isShowingLogs) {
+                            VStack(alignment: .leading, spacing: Spacing.sm) {
+                                if isLoadingLogs {
+                                    HStack(spacing: Spacing.sm) {
+                                        ProgressView().tint(accentOption.color)
+                                        Text("Loading logs…")
+                                            .font(.caption)
+                                            .foregroundStyle(Theme.textSecondary)
+                                    }
+                                } else if let logsError {
+                                    Text(logsError)
                                         .font(.caption)
-                                        .foregroundStyle(Theme.textSecondary)
-                                }
-                            } else if let logsError {
-                                Text(logsError)
-                                    .font(.caption)
-                                    .foregroundStyle(Theme.error)
-                            } else if !logEntries.isEmpty {
-                                HStack {
-                                    Spacer()
-                                    Button {
-                                        Task { await loadLogs() }
-                                    } label: {
-                                        Label("refresh", systemImage: "arrow.clockwise")
-                                            .font(.caption.weight(.semibold))
-                                    }
-                                    .foregroundStyle(Theme.accent)
-                                }
-                                ForEach(Array(logEntries.enumerated()), id: \.offset) { _, entry in
-                                    HStack(alignment: .top, spacing: Spacing.sm) {
-                                        Text(entry.source.lowercased())
-                                            .font(.system(size: 9, weight: .bold))
-                                            .foregroundStyle(sourceColor(entry.source))
-                                            .frame(width: 56, alignment: .leading)
-                                        Text(entry.line)
-                                            .font(.system(size: 11, design: .monospaced))
-                                            .foregroundStyle(Theme.textPrimary)
-                                            .textSelection(.enabled)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                    }
-                                    .padding(.vertical, 1)
-                                }
-                            } else {
-                                // Fallback: tails embedded in the job payload.
-                                if let stdout = job.stdoutTail, !stdout.isEmpty {
-                                    Text("stdout:")
-                                        .font(.caption.bold())
-                                        .foregroundStyle(Theme.textSecondary)
-                                    Text(stdout)
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .padding(Spacing.sm)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(Color.black.opacity(0.8))
-                                        .foregroundStyle(.green)
-                                        .clipShape(RoundedRectangle(cornerRadius: CornerRadius.xs))
-                                }
-                                
-                                if let stderr = job.stderrTail, !stderr.isEmpty {
-                                    Text("stderr:")
-                                        .font(.caption.bold())
                                         .foregroundStyle(Theme.error)
-                                    Text(stderr)
-                                        .font(.system(size: 11, design: .monospaced))
-                                        .padding(Spacing.sm)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(Color.black.opacity(0.8))
-                                        .foregroundStyle(.red)
-                                        .clipShape(RoundedRectangle(cornerRadius: CornerRadius.xs))
-                                }
-                                
-                                if (job.stdoutTail ?? "").isEmpty && (job.stderrTail ?? "").isEmpty {
-                                    Text(logsError ?? "no output captured for this job yet.")
-                                        .font(.caption)
-                                        .foregroundStyle(Theme.textSecondary)
+                                } else if !logEntries.isEmpty {
+                                    HStack {
+                                        Spacer()
+                                        Button {
+                                            Task { await loadLogs() }
+                                        } label: {
+                                            Label("Refresh", systemImage: "arrow.clockwise")
+                                                .font(.caption.weight(.semibold))
+                                        }
+                                        .foregroundStyle(accentOption.color)
+                                    }
+                                    ForEach(Array(logEntries.enumerated()), id: \.offset) { _, entry in
+                                        HStack(alignment: .top, spacing: Spacing.sm) {
+                                            Text(entry.source.lowercased())
+                                                .font(.system(size: 9, weight: .bold))
+                                                .foregroundStyle(sourceColor(entry.source))
+                                                .frame(width: 56, alignment: .leading)
+                                            Text(entry.line)
+                                                .font(.system(size: 11, design: .monospaced))
+                                                .foregroundStyle(Theme.textPrimary)
+                                                .textSelection(.enabled)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                        }
+                                        .padding(.vertical, 1)
+                                    }
+                                } else {
+                                    // Fallback: tails embedded in the job payload.
+                                    if let stdout = job.stdoutTail, !stdout.isEmpty {
+                                        Text("stdout:")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(Theme.textSecondary)
+                                        Text(stdout)
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .padding(Spacing.sm)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background(Color.black.opacity(0.8))
+                                            .foregroundStyle(.green)
+                                            .clipShape(RoundedRectangle(cornerRadius: CornerRadius.xs))
+                                    }
+                                    
+                                    if let stderr = job.stderrTail, !stderr.isEmpty {
+                                        Text("stderr:")
+                                            .font(.caption.bold())
+                                            .foregroundStyle(Theme.error)
+                                        Text(stderr)
+                                            .font(.system(size: 11, design: .monospaced))
+                                            .padding(Spacing.sm)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background(Color.black.opacity(0.8))
+                                            .foregroundStyle(.red)
+                                            .clipShape(RoundedRectangle(cornerRadius: CornerRadius.xs))
+                                    }
+                                    
+                                    if (job.stdoutTail ?? "").isEmpty && (job.stderrTail ?? "").isEmpty {
+                                        Text(logsError ?? "No output captured for this job yet.")
+                                            .font(.caption)
+                                            .foregroundStyle(Theme.textSecondary)
+                                    }
                                 }
                             }
+                            .padding(.top, Spacing.xs)
+                            .onChange(of: isShowingLogs) { _, expanded in
+                                if expanded { Task { await loadLogs() } }
+                            }
                         }
-                        .padding(.top, Spacing.xs)
-                        .onChange(of: isShowingLogs) { _, expanded in
-                            if expanded { Task { await loadLogs() } }
-                        }
+                        .font(.subheadline.weight(.semibold))
+                        .padding()
+                        .cardSurface(cornerRadius: CornerRadius.md)
+                        .padding(.horizontal)
                     }
-                    .font(.subheadline.weight(.semibold))
-                    .padding()
-                    .cardSurface(cornerRadius: CornerRadius.md)
-                    .padding(.horizontal)
                 }
                 
                 // Job Actions
@@ -251,26 +245,20 @@ public struct JobDetailView: View {
                         } label: {
                             HStack {
                                 Image(systemName: "xmark.circle")
-                                Text("cancel job")
+                                Text("Cancel Job")
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, Spacing.sm)
-                            .foregroundStyle(Theme.error)
-                            .tintedGlass(Theme.error.opacity(0.35), in: RoundedRectangle(cornerRadius: CornerRadius.md, style: .continuous))
                         }
+                        .buttonStyle(MusicButtonStyle(.destructive))
                     } else if job.state == .failed {
                         Button {
                             appState.retryJob(id: job.id)
                         } label: {
                             HStack {
                                 Image(systemName: "arrow.clockwise")
-                                Text("retry job")
+                                Text("Retry Job")
                             }
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, Spacing.sm)
-                            .foregroundStyle(.white)
-                            .tintedGlass(Theme.accent.opacity(0.85), in: RoundedRectangle(cornerRadius: CornerRadius.md, style: .continuous))
                         }
+                        .buttonStyle(MusicButtonStyle(.primary))
                     }
                 }
                 .padding(.horizontal)
@@ -278,7 +266,7 @@ public struct JobDetailView: View {
             .padding(.vertical)
         }
         .background(Theme.background)
-        .navigationTitle("job details")
+        .navigationTitle("Job Details")
         .navigationBarTitleDisplayMode(.inline)
     }
     
@@ -290,7 +278,7 @@ public struct JobDetailView: View {
         logEntries = entries
         isLoadingLogs = false
         if entries.isEmpty && !appState.isServerOnline {
-            logsError = "server offline — cannot load logs."
+            logsError = "Server offline — cannot load logs."
         }
     }
     

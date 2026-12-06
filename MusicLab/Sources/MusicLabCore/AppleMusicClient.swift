@@ -6,13 +6,14 @@ public enum AppleMusicAPIError: Error, LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .httpError(let code):
-            return "apple music request failed (\(code))"
+            return "Apple Music request failed (\(code))."
         }
     }
 }
 
 #if !os(Linux)
 public actor AppleMusicClient {
+    private static let maxTrackPages = 500
     private var cachedToken: String?
     private var tokenExpiry: Date?
     private let session: URLSession
@@ -216,6 +217,131 @@ public actor AppleMusicClient {
         let data = try await ampGet(url)
         return try AppleMusicDiscover.parseDiscoverArtists(data)
     }
+
+    // MARK: - Item Details (Album / Playlist Tracks)
+
+    /// Fetches full album metadata including its track list (`?include=tracks`),
+    /// following any pagination links for large multi-disc/box-set releases.
+    public func fetchAlbumDetails(
+        albumId: String,
+        storefront: String = "us",
+        onProgress: (@Sendable (CatalogItem) async -> Void)? = nil
+    ) async throws -> CatalogItem? {
+        var components = URLComponents(string: "https://amp-api.music.apple.com/v1/catalog/\(storefront)/albums/\(albumId)")!
+        components.queryItems = [
+            URLQueryItem(name: "include", value: "tracks"),
+            URLQueryItem(name: "l", value: "en-US")
+        ]
+        guard let url = components.url else {
+            throw AppleMusicURLError.invalidURL
+        }
+        let data = try await ampGet(url)
+        let response = try JSONDecoder().decode(AMLookupResponse.self, from: data)
+        guard let resource = response.data.first,
+              let currentItem = AppleMusicParsing.convertResourceToCatalogItem(resource, type: .album, storefront: storefront) else {
+            return nil
+        }
+        return try await paginateTracksIfNeeded(
+            initialItem: currentItem,
+            initialNextPath: resource.relationships?.tracks?.next,
+            storefront: storefront,
+            onProgress: onProgress
+        )
+    }
+
+    /// Fetches full playlist metadata including all tracks across paginated pages (>100 tracks).
+    public func fetchPlaylistDetails(
+        playlistId: String,
+        storefront: String = "us",
+        onProgress: (@Sendable (CatalogItem) async -> Void)? = nil
+    ) async throws -> CatalogItem? {
+        var components = URLComponents(string: "https://amp-api.music.apple.com/v1/catalog/\(storefront)/playlists/\(playlistId)")!
+        components.queryItems = [
+            URLQueryItem(name: "include", value: "tracks"),
+            URLQueryItem(name: "l", value: "en-US")
+        ]
+        guard let url = components.url else {
+            throw AppleMusicURLError.invalidURL
+        }
+        let data = try await ampGet(url)
+        let response = try JSONDecoder().decode(AMLookupResponse.self, from: data)
+        guard let resource = response.data.first,
+              let baseItem = AppleMusicParsing.convertResourceToCatalogItem(resource, type: .playlist, storefront: storefront) else {
+            return nil
+        }
+
+        let initialNext: String?
+        if let tracksRel = resource.relationships?.tracks {
+            initialNext = tracksRel.next
+        } else {
+            initialNext = "/v1/catalog/\(storefront)/playlists/\(playlistId)/tracks?limit=100&l=en-US"
+        }
+
+        return try await paginateTracksIfNeeded(
+            initialItem: baseItem,
+            initialNextPath: initialNext,
+            storefront: storefront,
+            onProgress: onProgress
+        )
+    }
+
+    private func paginateTracksIfNeeded(
+        initialItem: CatalogItem,
+        initialNextPath: String?,
+        storefront: String,
+        onProgress: (@Sendable (CatalogItem) async -> Void)?
+    ) async throws -> CatalogItem {
+        var allTracks = initialItem.tracks
+        var currentItem = initialItem
+        var nextPath = initialNextPath
+        var seenNextPaths = Set<String>()
+
+        if nextPath != nil, !allTracks.isEmpty {
+            await onProgress?(currentItem)
+        }
+
+        for _ in 0..<Self.maxTrackPages {
+            try Task.checkCancellation()
+            guard let path = nextPath,
+                  seenNextPaths.insert(path).inserted,
+                  let nextUrl = AppleMusicParsing.resolveAmpNextURL(path) else {
+                break
+            }
+
+            let pageData = try await ampGet(nextUrl)
+            let page = try AppleMusicParsing.parseTrackCollection(
+                pageData,
+                parentType: initialItem.type,
+                parentId: initialItem.id,
+                storefront: storefront,
+                startIndex: allTracks.count + 1
+            )
+
+            guard !page.tracks.isEmpty else {
+                break
+            }
+
+            allTracks.append(contentsOf: page.tracks)
+            currentItem = CatalogItem(
+                id: initialItem.id,
+                type: initialItem.type,
+                title: initialItem.title,
+                artistName: initialItem.artistName,
+                albumName: initialItem.albumName,
+                releaseDate: initialItem.releaseDate,
+                artworkUrl: initialItem.artworkUrl,
+                trackCount: max(initialItem.trackCount, allTracks.count),
+                appleMusicUrl: initialItem.appleMusicUrl,
+                genre: initialItem.genre,
+                tracks: allTracks,
+                isSingle: initialItem.isSingle
+            )
+            await onProgress?(currentItem)
+            nextPath = page.next
+        }
+
+        return currentItem
+    }
     
     /// Authorized GET against amp-api with the anonymous web token; retries
     /// once on 401 with a forced token refresh (same behavior as search).
@@ -292,6 +418,22 @@ public struct AppleMusicClient: Sendable {
     public func fetchArtists(ids: [String], storefront: String = "us") async throws -> [CatalogItem] {
         throw URLError(.resourceUnavailable)
     }
+
+    public func fetchAlbumDetails(
+        albumId: String,
+        storefront: String = "us",
+        onProgress: (@Sendable (CatalogItem) async -> Void)? = nil
+    ) async throws -> CatalogItem? {
+        throw URLError(.resourceUnavailable)
+    }
+
+    public func fetchPlaylistDetails(
+        playlistId: String,
+        storefront: String = "us",
+        onProgress: (@Sendable (CatalogItem) async -> Void)? = nil
+    ) async throws -> CatalogItem? {
+        throw URLError(.resourceUnavailable)
+    }
 }
 #endif
 
@@ -340,39 +482,122 @@ public enum AppleMusicParsing {
         return response.data.compactMap { convertResourceToCatalogItem($0, type: .album) }
     }
     
+    public struct TrackPage: Sendable {
+        public let tracks: [TrackItem]
+        public let next: String?
+
+        public init(tracks: [TrackItem], next: String?) {
+            self.tracks = tracks
+            self.next = next
+        }
+    }
+
+    /// Resolves a relative or absolute Apple Music pagination `next` URL onto
+    /// `https://amp-api.music.apple.com`, ensuring `limit=100` and `l=en-US`
+    /// defaults are present when unspecified.
+    public static func resolveAmpNextURL(_ nextPath: String) -> URL? {
+        guard !nextPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let base = URL(string: "https://amp-api.music.apple.com"),
+              let resolved = URL(string: nextPath, relativeTo: base)?.absoluteURL,
+              var components = URLComponents(url: resolved, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        var items = components.queryItems ?? []
+        if !items.contains(where: { $0.name == "limit" }) {
+            items.append(URLQueryItem(name: "limit", value: "100"))
+        }
+        if !items.contains(where: { $0.name == "l" }) {
+            items.append(URLQueryItem(name: "l", value: "en-US"))
+        }
+        components.queryItems = items
+        return components.url
+    }
+
+    /// Parses track resources into `TrackItem`s, using sequential 1-based playlist
+    /// positions for playlists and album track numbers for albums.
+    public static func parseTrackResources(
+        _ resources: [AMResource],
+        parentType: CatalogType,
+        parentId: String,
+        parentArtistName: String? = nil,
+        storefront: String = "us",
+        startIndex: Int = 1
+    ) -> [TrackItem] {
+        var trackItems: [TrackItem] = []
+        var position = startIndex
+        for track in resources {
+            guard let trackAttrs = track.attributes else { continue }
+            let durationSec = (trackAttrs.durationInMillis ?? 0) / 1000
+            let isExplicit = trackAttrs.contentRating == "explicit"
+            let trackUrl = trackAttrs.url ?? (
+                parentType == .album
+                    ? "https://music.apple.com/\(storefront)/album/\(parentId)?i=\(track.id)"
+                    : "https://music.apple.com/\(storefront)/song/\(track.id)"
+            )
+            let number = (parentType == .playlist) ? position : (trackAttrs.trackNumber ?? position)
+            position += 1
+            trackItems.append(TrackItem(
+                id: track.id,
+                trackNumber: number,
+                title: trackAttrs.name,
+                artistName: trackAttrs.artistName ?? parentArtistName ?? "Unknown Artist",
+                durationSeconds: durationSec,
+                isExplicit: isExplicit,
+                appleMusicUrl: trackUrl
+            ))
+        }
+        return trackItems
+    }
+
+    /// Decodes a paginated track collection response (e.g. `/playlists/{id}/tracks?offset=100`).
+    public static func parseTrackCollection(
+        _ data: Data,
+        parentType: CatalogType,
+        parentId: String,
+        parentArtistName: String? = nil,
+        storefront: String = "us",
+        startIndex: Int = 1
+    ) throws -> TrackPage {
+        let collection = try JSONDecoder().decode(AMResourceCollection.self, from: data)
+        let tracks = parseTrackResources(
+            collection.data,
+            parentType: parentType,
+            parentId: parentId,
+            parentArtistName: parentArtistName,
+            storefront: storefront,
+            startIndex: startIndex
+        )
+        return TrackPage(tracks: tracks, next: collection.next)
+    }
+
     /// Returns `nil` for relationship stubs (resources with no `attributes`),
     /// which Apple includes inline in search payloads.
-    public static func convertResourceToCatalogItem(_ resource: AMResource, type: CatalogType) -> CatalogItem? {
+    public static func convertResourceToCatalogItem(
+        _ resource: AMResource,
+        type: CatalogType,
+        storefront: String = "us"
+    ) -> CatalogItem? {
         guard let attrs = resource.attributes else { return nil }
         let artworkUrl = attrs.artwork?.formattedUrl(width: 600, height: 600)
-        
-        var trackItems: [TrackItem] = []
-        if let tracksData = resource.relationships?.tracks?.data {
-            for track in tracksData {
-                guard let trackAttrs = track.attributes else { continue }
-                let durationSec = (trackAttrs.durationInMillis ?? 0) / 1000
-                let isExplicit = trackAttrs.contentRating == "explicit"
-                trackItems.append(TrackItem(
-                    id: track.id,
-                    trackNumber: trackAttrs.trackNumber ?? (trackItems.count + 1),
-                    title: trackAttrs.name,
-                    artistName: trackAttrs.artistName ?? attrs.artistName ?? "unknown artist",
-                    durationSeconds: durationSec,
-                    isExplicit: isExplicit
-                ))
-            }
-        }
+        let trackItems = parseTrackResources(
+            resource.relationships?.tracks?.data ?? [],
+            parentType: type,
+            parentId: resource.id,
+            parentArtistName: attrs.artistName,
+            storefront: storefront,
+            startIndex: 1
+        )
         
         return CatalogItem(
             id: resource.id,
             type: type,
             title: attrs.name,
-            artistName: attrs.artistName ?? "unknown artist",
+            artistName: type == .artist ? (attrs.artistName ?? attrs.name) : (attrs.artistName ?? "Unknown Artist"),
             albumName: attrs.albumName,
             releaseDate: attrs.releaseDate,
             artworkUrl: artworkUrl,
             trackCount: attrs.trackCount ?? trackItems.count,
-            appleMusicUrl: attrs.url ?? "https://music.apple.com/us/album/\(resource.id)",
+            appleMusicUrl: attrs.url ?? "https://music.apple.com/\(storefront)/\(type.rawValue)/\(resource.id)",
             genre: attrs.genreNames?.first,
             tracks: trackItems,
             isSingle: attrs.isSingle

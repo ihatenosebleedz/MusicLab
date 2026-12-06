@@ -65,6 +65,7 @@ public struct MusicDownloadMark: View {
 /// onboarding.
 public struct AppLogoView: View {
     public var size: CGFloat
+    @Environment(\.accentOption) private var accentOption
 
     public init(size: CGFloat = 64) {
         self.size = size
@@ -72,7 +73,7 @@ public struct AppLogoView: View {
 
     public var body: some View {
         RoundedRectangle(cornerRadius: size * 0.2237, style: .continuous)
-            .fill(Theme.accentGradient)
+            .fill(accentOption.gradient)
             .overlay {
                 MusicDownloadMark(color: .white)
             }

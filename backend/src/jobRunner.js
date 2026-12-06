@@ -7,7 +7,6 @@ import { existsSync, writeFileSync, mkdirSync } from 'fs';
 import { dirname, join } from 'path';
 import { config } from './config.js';
 import { updateJob, insertTracks, getActiveJobs } from './db.js';
-import { verifyTracks } from './navidrome.js';
 import { buildDestinationCwd } from './amdlConfig.js';
 import { parseAppleMusicUrl } from './urlParser.js';
 import { fetchPlaylistTracks, songUrl } from './appleMusic.js';
@@ -378,37 +377,17 @@ async function runJob(jobId, amdlBin, amdlCwd) {
       }
 
       updateJob(jobId, {
-        state: 'waiting_for_navidrome',
-        stage: 'verifying',
-        progress_hint: `Downloaded ${addedTracks.length} track(s). Verifying in Navidrome...`,
+        state: 'completed',
+        stage: 'done',
+        progress_hint: `${addedTracks.length} track(s) downloaded`,
         progress_percent: 100,
         progress_completed: addedTracks.length || null,
         progress_total: addedTracks.length || null,
         eta_seconds: 0,
         exit_code: 0,
         stdout_tail: stdoutTail,
-        stderr_tail: stderrTail
-      });
-
-      // Verification phase
-      const verification = await verifyTracks(addedTracks, (status) => {
-        updateJob(jobId, {
-          state: 'verifying',
-          stage: status.stage,
-          progress_hint: status.progressHint
-        });
-      });
-
-      updateJob(jobId, {
-        state: 'completed',
-        stage: 'done',
-        progress_hint: verification.verified
-          ? `${addedTracks.length} tracks downloaded and verified in Navidrome`
-          : `${addedTracks.length} tracks downloaded; awaiting Navidrome index cycle`,
-        finished_at: new Date().toISOString(),
-        navidrome_verified: verification.verified ? 1 : 0,
-        navidrome_checked_at: new Date().toISOString(),
-        navidrome_matches: verification.matches
+        stderr_tail: stderrTail,
+        finished_at: new Date().toISOString()
       });
 
       resolve();

@@ -5,7 +5,6 @@
 import { Router } from 'express';
 import { existsSync } from 'fs';
 import { config } from './config.js';
-import { checkNavidromeHealth } from './navidrome.js';
 
 export const healthRouter = Router();
 
@@ -25,12 +24,9 @@ healthRouter.get('/health', async (req, res) => {
     }
   } catch {}
 
-  // Check navidrome
-  const navidromeHealthy = await checkNavidromeHealth();
-
   return res.json({
     status: 'ok',
-    version: '1.0.0',
+    version: '1.1.0',
     timestamp: new Date().toISOString(),
     services: {
       amdl: {
@@ -41,11 +37,6 @@ healthRouter.get('/health', async (req, res) => {
         endpoint: config.wrapperLite.url,
         healthy: wrapperLiteHealthy,
         regions
-      },
-      navidrome: {
-        endpoint: config.navidrome.url,
-        musicFolder: config.navidrome.musicFolder,
-        openSubsonic: navidromeHealthy
       }
     }
   });

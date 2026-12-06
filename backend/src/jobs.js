@@ -5,7 +5,7 @@
 import { Router } from 'express';
 import { v4 as uuidv4 } from 'uuid';
 import { parseAppleMusicUrl } from './urlParser.js';
-import { insertJob, getJob, getActiveJobByUrl, listJobs } from './db.js';
+import { insertJob, getJob, getActiveJobByUrl, listJobs, deleteFinishedJobs, deleteJobById } from './db.js';
 import { enqueueJob, cancelJob } from './jobRunner.js';
 import { resolveDestination } from './destinations.js';
 
@@ -80,6 +80,35 @@ jobsRouter.get('/', (req, res) => {
   const parsedLimit = Math.min(Math.max(parseInt(limit, 10) || 50, 1), 100);
   const jobs = listJobs(status, parsedLimit);
   return res.json({ jobs });
+});
+
+// DELETE /jobs/done — Remove completed and cancelled jobs
+jobsRouter.delete('/done', (req, res) => {
+  const deleted = deleteFinishedJobs();
+  return res.json({ deleted });
+});
+
+// DELETE /jobs/:id — Remove a single finished/failed/cancelled job
+jobsRouter.delete('/:id', (req, res) => {
+  const job = getJob(req.params.id);
+  if (!job) {
+    return res.status(404).json({
+      error: {
+        code: 'JOB_NOT_FOUND',
+        message: `Job ${req.params.id} does not exist.`
+      }
+    });
+  }
+  const deleted = deleteJobById(req.params.id);
+  if (deleted === 0) {
+    return res.status(400).json({
+      error: {
+        code: 'CANNOT_DELETE',
+        message: `Job ${req.params.id} is active and cannot be deleted; cancel it first.`
+      }
+    });
+  }
+  return res.json({ deleted });
 });
 
 // GET /jobs/:id — Inspect single job

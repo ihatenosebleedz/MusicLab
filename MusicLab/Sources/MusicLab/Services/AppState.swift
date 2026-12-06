@@ -2,7 +2,11 @@ import SwiftUI
 import Combine
 import MusicLabCore
 #if canImport(UserNotifications)
-import UserNotifications
+@preconcurrency import UserNotifications
+#endif
+#if os(iOS)
+import UIKit
+@preconcurrency import BackgroundTasks
 #endif
 
 public struct ArtistPromptData: Identifiable, Sendable {
@@ -31,45 +35,102 @@ public struct PendingSearchRequest: Identifiable, Equatable, Sendable {
 public enum AppTab: Int, CaseIterable, Identifiable {
     case search = 0
     case queue = 1
-    case library = 2
-    case settings = 3
-    case discover = 4
+    case settings = 2
     
     public var id: Int { rawValue }
     
     public var title: String {
         switch self {
-        
-        case .search: return "download"
-        case .discover: return "discover"
-        case .queue: return "queue"
-        case .library: return "library"
-        case .settings: return "settings"
+        case .search: return "Download"
+        case .queue: return "Queue"
+        case .settings: return "Settings"
         }
     }
     
     public var iconName: String {
         switch self {
-        
         case .search: return "arrow.down.circle"
-        case .discover: return "sparkles"
         case .queue: return "list.bullet"
-        case .library: return "music.note.list"
         case .settings: return "gearshape"
         }
     }
 }
 
+#if canImport(UserNotifications)
+/// Presents completion/failure banners even when MusicLab is active in the
+/// foreground and navigates to the Queue tab when a user taps a notification.
+private final class NotificationCenterDelegate: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
+    nonisolated(unsafe) weak var appState: AppState?
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .list, .sound])
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let state = appState
+        Task { @MainActor in
+            state?.selectedTab = .queue
+            await state?.refreshJobsFromBackend()
+        }
+        completionHandler()
+    }
+}
+#endif
+
+#if os(iOS)
+/// Thread-safe holder around `UIApplication.beginBackgroundTask` so expiration
+/// callbacks from iOS always end the task synchronously without actor hops.
+private final class BackgroundTaskHolder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var taskId: UIBackgroundTaskIdentifier = .invalid
+
+    @MainActor
+    func begin(name: String, onExpire: @escaping @Sendable () -> Void) {
+        end()
+        let id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            onExpire()
+            self?.end()
+        }
+        lock.lock()
+        taskId = id
+        lock.unlock()
+    }
+
+    func end() {
+        lock.lock()
+        let current = taskId
+        taskId = .invalid
+        lock.unlock()
+        guard current != .invalid else { return }
+        DispatchQueue.main.async {
+            UIApplication.shared.endBackgroundTask(current)
+        }
+    }
+}
+#endif
+
 @MainActor
 public final class AppState: ObservableObject {
+    public static let backgroundRefreshTaskIdentifier = "com.nbz.MusicLab.refresh"
+    public private(set) weak static var activeInstance: AppState?
+
     @Published public var selectedTab: AppTab = .search
     @Published public var jobs: [Job] = []
     @Published public var isLoadingJobs: Bool = false
     @Published public var serverConfig: ServerConfig = .default
     @Published public var isServerOnline: Bool = false
     @Published public var isCheckingServer: Bool = false
-    @Published public var serverStatusMessage: String = "not connected"
+    @Published public var serverStatusMessage: String = "Not connected"
     @Published public var isSubmitting: Bool = false
+    @Published public var submittingTrackIds: Set<String> = []
     /// Import destinations advertised by the server (`GET /destinations`).
     @Published public var destinations: [BackendDestination] = []
     /// The destination id imports should use. `nil` => server default.
@@ -77,12 +138,24 @@ public final class AppState: ObservableObject {
     private let keychain = KeychainService()
     private var pollTimer: Timer?
     private var dismissedJobIds: Set<String> = []
+    private var consecutivePollFailures: Int = 0
+    private var isAppInBackground: Bool = false
+    private var backgroundPollTask: Task<Void, Never>? = nil
+    #if os(iOS)
+    private let backgroundTaskHolder = BackgroundTaskHolder()
+    #endif
     
-    // Notifications & Artist sheet
-    @Published public var notifyOnCompletion: Bool = false
+    // Notifications & Developer Options
+    @Published public var notifyOnCompletion: Bool = true
+    @Published public var isNotificationSystemDenied: Bool = false
+    @Published public var devMode: Bool = false
     @Published public var artistPromptItem: ArtistPromptData? = nil
     private var notifiedJobIds: Set<String> = []
+    private var trackedActiveJobIds: Set<String> = []
     private var previousJobStates: [String: JobState] = [:]
+    #if canImport(UserNotifications)
+    private let notificationDelegate = NotificationCenterDelegate()
+    #endif
     
     // Search state
     @Published public var searchQuery: String = ""
@@ -111,7 +184,11 @@ public final class AppState: ObservableObject {
         static let onboardingComplete = "MusicLab.OnboardingComplete"
         static let accent = "MusicLab.Accent"
         static let destination = "MusicLab.Destination"
-        static let notifyOnCompletion = "MusicLab.NotifyOnCompletion"
+        static let notifyOnCompletion = "MusicLab.NotificationsEnabled"
+        static let notifiedJobIds = "MusicLab.NotifiedJobIds"
+        static let trackedActiveJobIds = "MusicLab.TrackedActiveJobIds"
+        static let devMode = "MusicLab.DevMode"
+        static let dismissedJobIds = "MusicLab.DismissedJobIds"
     }
     
     public let authService = AppleMusicAuthService.shared
@@ -119,12 +196,25 @@ public final class AppState: ObservableObject {
     private let backendClient = BackendClient()
     
     public init() {
+        Self.activeInstance = self
+        #if canImport(UserNotifications)
+        notificationDelegate.appState = self
+        UNUserNotificationCenter.current().delegate = notificationDelegate
+        #endif
         // Load saved settings if any
         loadAccent()
         loadDestination()
         loadNotificationPreference()
+        loadNotificationJobHistory()
+        loadDevMode()
+        loadDismissedJobIds()
         loadSavedConfig()
-        testServerConnection()
+        if hasCompletedOnboarding {
+            Task { await self.syncNotificationAuthorization(requestIfNotDetermined: self.notifyOnCompletion) }
+        }
+        if !serverConfig.backendUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            testServerConnection()
+        }
         startPolling()
     }
     
@@ -150,7 +240,7 @@ public final class AppState: ObservableObject {
     /// The human-readable label for the current destination choice.
     public var selectedDestinationLabel: String {
         guard let id = selectedDestinationId else {
-            return destinations.first(where: { $0.isDefault })?.id ?? "server default"
+            return destinations.first(where: { $0.isDefault })?.id ?? "Server Default"
         }
         return id
     }
@@ -170,32 +260,225 @@ public final class AppState: ObservableObject {
         }
     }
     
-    /// Loads the persisted notification preference.
+    /// Loads the persisted notification preference (enabled by default unless turned off).
     private func loadNotificationPreference() {
-        notifyOnCompletion = UserDefaults.standard.bool(forKey: DefaultsKey.notifyOnCompletion)
+        if UserDefaults.standard.object(forKey: DefaultsKey.notifyOnCompletion) == nil {
+            notifyOnCompletion = true
+            UserDefaults.standard.set(true, forKey: DefaultsKey.notifyOnCompletion)
+        } else {
+            notifyOnCompletion = UserDefaults.standard.bool(forKey: DefaultsKey.notifyOnCompletion)
+        }
+    }
+
+    private func loadNotificationJobHistory() {
+        notifiedJobIds = Set(UserDefaults.standard.stringArray(forKey: DefaultsKey.notifiedJobIds) ?? [])
+        trackedActiveJobIds = Set(UserDefaults.standard.stringArray(forKey: DefaultsKey.trackedActiveJobIds) ?? [])
+    }
+
+    private func saveNotifiedJobIds() {
+        let bounded = Array(notifiedJobIds.suffix(500))
+        if bounded.count != notifiedJobIds.count {
+            notifiedJobIds = Set(bounded)
+        }
+        UserDefaults.standard.set(bounded, forKey: DefaultsKey.notifiedJobIds)
+    }
+
+    private func saveTrackedActiveJobIds() {
+        let bounded = Array(trackedActiveJobIds.suffix(500))
+        if bounded.count != trackedActiveJobIds.count {
+            trackedActiveJobIds = Set(bounded)
+        }
+        UserDefaults.standard.set(bounded, forKey: DefaultsKey.trackedActiveJobIds)
+    }
+
+    private func trackSubmittedJob(id: String) {
+        guard !id.isEmpty else { return }
+        if trackedActiveJobIds.insert(id).inserted {
+            saveTrackedActiveJobIds()
+        }
+    }
+
+    /// Loads the persisted Dev Mode preference.
+    private func loadDevMode() {
+        devMode = UserDefaults.standard.bool(forKey: DefaultsKey.devMode)
+    }
+
+    /// Toggles Dev Mode (controls visibility of execution logs in job details).
+    public func setDevMode(_ enabled: Bool) {
+        devMode = enabled
+        UserDefaults.standard.set(enabled, forKey: DefaultsKey.devMode)
+    }
+
+    private func loadDismissedJobIds() {
+        let saved = UserDefaults.standard.stringArray(forKey: DefaultsKey.dismissedJobIds) ?? []
+        dismissedJobIds = Set(saved)
+    }
+
+    private func saveDismissedJobIds() {
+        // Keep bounded so UserDefaults never grows unboundedly over time.
+        let bounded = Array(dismissedJobIds.suffix(500))
+        if bounded.count != dismissedJobIds.count {
+            dismissedJobIds = Set(bounded)
+        }
+        UserDefaults.standard.set(bounded, forKey: DefaultsKey.dismissedJobIds)
+    }
+
+    /// Checks current iOS notification authorization status and optionally prompts once
+    /// if the user hasn't chosen yet.
+    public func syncNotificationAuthorization(requestIfNotDetermined: Bool) async {
+        #if canImport(UserNotifications)
+        let center = UNUserNotificationCenter.current()
+        let settings = await center.notificationSettings()
+        switch settings.authorizationStatus {
+        case .notDetermined:
+            self.isNotificationSystemDenied = false
+            if requestIfNotDetermined {
+                let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+                self.isNotificationSystemDenied = !granted
+            }
+        case .denied:
+            self.isNotificationSystemDenied = true
+        case .authorized, .provisional, .ephemeral:
+            self.isNotificationSystemDenied = false
+        @unknown default:
+            self.isNotificationSystemDenied = false
+        }
+        #endif
+    }
+
+    private func ensureNotificationAuthorizationIfNeeded() async {
+        guard notifyOnCompletion else { return }
+        await syncNotificationAuthorization(requestIfNotDetermined: true)
     }
     
     /// Toggles download completion notifications, requesting iOS permission if needed.
     public func setNotifyOnCompletion(_ enabled: Bool) {
         if enabled {
             #if canImport(UserNotifications)
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { [weak self] granted, _ in
-                Task { @MainActor in
-                    self?.notifyOnCompletion = granted
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let center = UNUserNotificationCenter.current()
+                let settings = await center.notificationSettings()
+                switch settings.authorizationStatus {
+                case .denied:
+                    self.isNotificationSystemDenied = true
+                    self.notifyOnCompletion = false
+                    UserDefaults.standard.set(false, forKey: DefaultsKey.notifyOnCompletion)
+                    self.showToast("Notifications are disabled in iOS Settings", kind: .info)
+                case .notDetermined:
+                    let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+                    self.isNotificationSystemDenied = !granted
+                    self.notifyOnCompletion = granted
                     UserDefaults.standard.set(granted, forKey: DefaultsKey.notifyOnCompletion)
                     if !granted {
-                        self?.showToast("notifications aren't permitted in settings", kind: .info)
+                        self.showToast("Notifications aren't permitted in iOS Settings", kind: .info)
                     }
+                default:
+                    self.isNotificationSystemDenied = false
+                    self.notifyOnCompletion = true
+                    UserDefaults.standard.set(true, forKey: DefaultsKey.notifyOnCompletion)
                 }
             }
             #else
-            notifyOnCompletion = enabled
-            UserDefaults.standard.set(enabled, forKey: DefaultsKey.notifyOnCompletion)
+            notifyOnCompletion = true
+            UserDefaults.standard.set(true, forKey: DefaultsKey.notifyOnCompletion)
             #endif
         } else {
             notifyOnCompletion = false
             UserDefaults.standard.set(false, forKey: DefaultsKey.notifyOnCompletion)
         }
+    }
+
+    #if os(iOS)
+    public func scheduleBackgroundRefresh() {
+        let request = BGAppRefreshTaskRequest(identifier: Self.backgroundRefreshTaskIdentifier)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 30)
+        do {
+            try BGTaskScheduler.shared.submit(request)
+        } catch {
+            print("[AppState] Could not schedule background refresh: \(error.localizedDescription)")
+        }
+    }
+
+    private func startBackgroundPollLoop() {
+        backgroundPollTask?.cancel()
+        let holder = backgroundTaskHolder
+        holder.begin(name: "MusicLabPollActiveDownloads") { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.backgroundPollTask?.cancel()
+                self?.backgroundPollTask = nil
+            }
+        }
+
+        backgroundPollTask = Task { [weak self] in
+            defer { holder.end() }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard let self, !Task.isCancelled, self.isAppInBackground else { return }
+                if self.isServerOnline {
+                    await self.refreshJobsFromBackend()
+                } else if self.hasConfiguredServer {
+                    await self.silentReconnectCheck()
+                }
+                if self.activeJobsCount == 0 && !self.isSubmitting && self.trackedActiveJobIds.isEmpty {
+                    return
+                }
+            }
+        }
+    }
+
+    private func endBackgroundPollTask() {
+        backgroundPollTask?.cancel()
+        backgroundPollTask = nil
+        backgroundTaskHolder.end()
+    }
+    #endif
+
+    public func handleScenePhaseChange(_ phase: ScenePhase) {
+        switch phase {
+        case .active:
+            isAppInBackground = false
+            #if os(iOS)
+            endBackgroundPollTask()
+            #endif
+            Task {
+                await self.syncNotificationAuthorization(
+                    requestIfNotDetermined: self.notifyOnCompletion && self.hasCompletedOnboarding
+                )
+                if self.hasConfiguredServer && !self.isServerOnline && !self.isCheckingServer {
+                    await self.silentReconnectCheck()
+                } else if self.isServerOnline {
+                    await self.refreshJobsFromBackend()
+                }
+            }
+        case .background:
+            isAppInBackground = true
+            if notifyOnCompletion && (activeJobsCount > 0 || isSubmitting || !trackedActiveJobIds.isEmpty) {
+                #if os(iOS)
+                scheduleBackgroundRefresh()
+                startBackgroundPollLoop()
+                #endif
+            }
+        case .inactive:
+            break
+        @unknown default:
+            break
+        }
+    }
+
+    public func performBackgroundRefreshCheck() async -> Bool {
+        guard hasConfiguredServer else { return true }
+        if !isServerOnline {
+            await silentReconnectCheck()
+        } else {
+            await refreshJobsFromBackend()
+        }
+        #if os(iOS)
+        if notifyOnCompletion && (activeJobsCount > 0 || !trackedActiveJobIds.isEmpty) {
+            scheduleBackgroundRefresh()
+        }
+        #endif
+        return isServerOnline
     }
     
     /// Fetches the server's destinations so Settings/imports can offer them.
@@ -219,43 +502,140 @@ public final class AppState: ObservableObject {
     
     private func startPolling() {
         Task { [weak self] in
+            var offlineTick = 0
             while true {
                 // Poll faster while downloads are active so progress/ETA feel live.
                 let seconds = (self?.activeJobsCount ?? 0) > 0 ? 1 : 3
                 try? await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
-                if let self = self, self.isServerOnline {
+                guard let self else { return }
+                if self.isAppInBackground { continue }
+                if self.isServerOnline {
+                    offlineTick = 0
                     await self.refreshJobsFromBackend()
+                } else if self.hasCompletedOnboarding,
+                          !self.serverConfig.backendUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                          !self.isCheckingServer {
+                    // Retry silently every ~6 seconds so returning from offline / Tailscale reconnects automatically.
+                    offlineTick += 1
+                    if offlineTick >= 2 {
+                        offlineTick = 0
+                        await self.silentReconnectCheck()
+                    }
                 }
             }
+        }
+    }
+
+    private func silentReconnectCheck() async {
+        guard !serverConfig.backendUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        do {
+            let health = try await backendClient.checkHealth(baseUrl: serverConfig.backendUrl)
+            self.isServerOnline = true
+            self.serverConfig.isConnected = true
+            self.serverConfig.lastChecked = Date()
+            self.consecutivePollFailures = 0
+            let amdlStatus = health.services?.amdl?.available == true ? "amdl ready" : "amdl unavailable"
+            self.serverStatusMessage = "Online (v\(health.version), \(amdlStatus))"
+            await self.loadDestinations()
+            await self.refreshJobsFromBackend()
+        } catch {
+            // Stay silent during background reconnect attempts.
         }
     }
 
     public var activeJobsCount: Int {
         jobs.filter { $0.state.isActive }.count
     }
+
+    /// Returns the most recent job matching an Apple Music URL (by parsed
+    /// resource type + ID, or by exact trimmed URL), ignoring dismissed jobs.
+    public func job(forAppleMusicUrl url: String) -> Job? {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let targetParsed = try? AppleMusicURL.parse(trimmed)
+
+        return jobs.first { job in
+            if let targetParsed, let jobParsed = try? AppleMusicURL.parse(job.url) {
+                return targetParsed.effectiveResourceType == jobParsed.effectiveResourceType
+                    && targetParsed.effectiveIdentifier == jobParsed.effectiveIdentifier
+            }
+            return job.url.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed
+        }
+    }
     
-    public func submitImport(item: CatalogItem) {
-        guard !isSubmitting else { return }
-        isSubmitting = true
-        defer { isSubmitting = false }
-        guard isServerOnline, !serverConfig.bearerToken.isEmpty else {
-            showToast("server's offline — connect in settings to import", kind: .info)
+    private var hasConfiguredServer: Bool {
+        !serverConfig.backendUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !serverConfig.bearerToken.isEmpty
+    }
+
+    private func submitSingleJob(appleMusicUrl: String, name: String, toastMessage: String) async {
+        if !isServerOnline {
+            _ = await checkServerConnection()
+        }
+        guard isServerOnline else {
+            showToast("Server's offline — connect in Settings to import", kind: .info)
             return
         }
+        await ensureNotificationAuthorizationIfNeeded()
+        do {
+            let created = try await backendClient.submitJob(
+                baseUrl: serverConfig.backendUrl,
+                token: serverConfig.bearerToken,
+                appleMusicUrl: appleMusicUrl,
+                name: name,
+                destinationId: selectedDestinationId
+            )
+            trackSubmittedJob(id: created.id)
+            await refreshJobsFromBackend()
+            showToast(toastMessage)
+        } catch {
+            showToast("Couldn't submit: \(error.localizedDescription)", kind: .error)
+        }
+    }
+
+    public func submitImport(item: CatalogItem) {
+        guard !isSubmitting else { return }
+        guard hasConfiguredServer else {
+            showToast("Server's offline — connect in Settings to import", kind: .info)
+            return
+        }
+        isSubmitting = true
         Task {
-            do {
-                _ = try await backendClient.submitJob(
-                    baseUrl: serverConfig.backendUrl,
-                    token: serverConfig.bearerToken,
-                    appleMusicUrl: item.appleMusicUrl,
-                    name: "\(item.artistName) — \(item.title)",
-                    destinationId: selectedDestinationId
-                )
-                await self.refreshJobsFromBackend()
-                self.showToast("submitted '\(item.title)' to the server")
-            } catch {
-                self.showToast("couldn't submit: \(error.localizedDescription)", kind: .error)
-            }
+            defer { self.isSubmitting = false }
+            await self.submitSingleJob(
+                appleMusicUrl: item.appleMusicUrl,
+                name: "\(item.artistName) — \(item.title)",
+                toastMessage: "Submitted '\(item.title)' to the server"
+            )
+        }
+    }
+
+    public func trackDownloadUrl(for track: TrackItem, in parent: CatalogItem) -> String {
+        if let url = track.appleMusicUrl, !url.isEmpty {
+            return url
+        }
+        let storefront = (try? AppleMusicURL.parse(parent.appleMusicUrl))?.storefront ?? "us"
+        if parent.type == .album {
+            return "https://music.apple.com/\(storefront)/album/\(parent.id)?i=\(track.id)"
+        }
+        return "https://music.apple.com/\(storefront)/song/\(track.id)"
+    }
+
+    public func submitTrackImport(track: TrackItem, in parent: CatalogItem) {
+        guard !submittingTrackIds.contains(track.id) else { return }
+        guard hasConfiguredServer else {
+            showToast("Server's offline — connect in Settings to import", kind: .info)
+            return
+        }
+        let url = trackDownloadUrl(for: track, in: parent)
+        submittingTrackIds.insert(track.id)
+        Task {
+            defer { self.submittingTrackIds.remove(track.id) }
+            await self.submitSingleJob(
+                appleMusicUrl: url,
+                name: "\(track.artistName) — \(track.title)",
+                toastMessage: "Submitted '\(track.title)' to the server"
+            )
         }
     }
     
@@ -263,27 +643,29 @@ public final class AppState: ObservableObject {
     public func submitBatchImports(items: [CatalogItem]) {
         guard !items.isEmpty else { return }
         guard isServerOnline, !serverConfig.bearerToken.isEmpty else {
-            showToast("server's offline — connect in settings to import", kind: .info)
+            showToast("Server's offline — connect in Settings to import", kind: .info)
             return
         }
         Task {
+            await self.ensureNotificationAuthorizationIfNeeded()
             var queuedCount = 0
             for item in items {
                 do {
-                    _ = try await backendClient.submitJob(
+                    let created = try await backendClient.submitJob(
                         baseUrl: serverConfig.backendUrl,
                         token: serverConfig.bearerToken,
                         appleMusicUrl: item.appleMusicUrl,
                         name: "\(item.artistName) — \(item.title)",
                         destinationId: selectedDestinationId
                     )
+                    self.trackSubmittedJob(id: created.id)
                     queuedCount += 1
                 } catch {
                     print("[AppState] Failed to queue '\(item.title)': \(error.localizedDescription)")
                 }
             }
             await self.refreshJobsFromBackend()
-            self.showToast("queued \(queuedCount) albums")
+            self.showToast("Queued \(queuedCount) albums")
         }
     }
     
@@ -291,53 +673,63 @@ public final class AppState: ObservableObject {
         guard !isSubmitting else { return }
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        isSubmitting = true
-        defer { isSubmitting = false }
         
         do {
             let parsed = try AppleMusicURL.parse(trimmed)
             let typeName = parsed.effectiveResourceType.rawValue
             
             if parsed.effectiveResourceType == .artist {
-                let rawName = parsed.slug?.replacingOccurrences(of: "-", with: " ").capitalized ?? "artist \(parsed.effectiveIdentifier)"
+                let rawName = parsed.slug?.replacingOccurrences(of: "-", with: " ").capitalized ?? "Artist \(parsed.effectiveIdentifier)"
                 self.artistPromptItem = ArtistPromptData(id: parsed.effectiveIdentifier, name: rawName)
                 return
             }
             
-            let label = parsed.slug?.replacingOccurrences(of: "-", with: " ").capitalized ?? "item \(parsed.effectiveIdentifier)"
-            let itemName = "\(typeName): \(label)"
+            let label = parsed.slug?.replacingOccurrences(of: "-", with: " ").capitalized ?? "Item \(parsed.effectiveIdentifier)"
+            let itemName = "\(typeName.capitalized): \(label)"
             
-            guard isServerOnline, !serverConfig.bearerToken.isEmpty else {
-                showToast("server's offline — connect in settings to import this \(typeName)", kind: .info)
+            guard !serverConfig.backendUrl.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  !serverConfig.bearerToken.isEmpty else {
+                showToast("Server's offline — connect in Settings to import this \(typeName)", kind: .info)
                 return
             }
             
+            isSubmitting = true
             Task {
+                defer { self.isSubmitting = false }
+                if !self.isServerOnline {
+                    _ = await self.checkServerConnection()
+                }
+                guard self.isServerOnline else {
+                    self.showToast("Server's offline — connect in Settings to import this \(typeName)", kind: .info)
+                    return
+                }
+                await self.ensureNotificationAuthorizationIfNeeded()
                 do {
-                    _ = try await backendClient.submitJob(
+                    let created = try await backendClient.submitJob(
                         baseUrl: serverConfig.backendUrl,
                         token: serverConfig.bearerToken,
                         appleMusicUrl: parsed.originalURL.absoluteString,
                         name: itemName,
                         destinationId: selectedDestinationId
                     )
+                    self.trackSubmittedJob(id: created.id)
                     await self.refreshJobsFromBackend()
-                    self.showToast("submitted \(typeName) to the server")
+                    self.showToast("Submitted \(typeName) to the server")
                 } catch {
-                    self.showToast("import failed: \(error.localizedDescription)", kind: .error)
+                    self.showToast("Import failed: \(error.localizedDescription)", kind: .error)
                 }
             }
         } catch let urlError as AppleMusicURLError {
             showToast("\(urlError.localizedDescription)", kind: .error)
         } catch {
-            showToast("invalid Apple Music url: \(error.localizedDescription)", kind: .error)
+            showToast("Invalid Apple Music URL: \(error.localizedDescription)", kind: .error)
         }
     }
     
     /// Handles incoming deep links (e.g. musiclab://import?url=...) from Shortcuts or the Share Sheet.
     public func handleIncomingURL(_ url: URL) {
         guard let deepLink = MusicLabDeepLink.parse(url) else {
-            showToast("unrecognized deep link", kind: .error)
+            showToast("Unrecognized deep link", kind: .error)
             return
         }
         
@@ -414,7 +806,7 @@ public final class AppState: ObservableObject {
             let authStatus = await authService.requestAccess()
             if Task.isCancelled { return }
             if authStatus != .authorized {
-                searchErrorMessage = "Apple Music access denied. enable it in settings > privacy & security > Apple Music."
+                searchErrorMessage = "Apple Music access denied. Enable it in Settings > Privacy & Security > Apple Music."
             }
         }
 
@@ -450,7 +842,7 @@ public final class AppState: ObservableObject {
         } catch {
             if Task.isCancelled { return }
             searchResults = []
-            searchErrorMessage = "live catalog lookup unavailable: \(error.localizedDescription)"
+            searchErrorMessage = "Live catalog lookup unavailable: \(error.localizedDescription)"
             isSearching = false
         }
         #else
@@ -462,7 +854,7 @@ public final class AppState: ObservableObject {
     
     public func cancelJob(id: String) {
         guard isServerOnline, !serverConfig.bearerToken.isEmpty else {
-            showToast("server's offline — can't cancel right now", kind: .info)
+            showToast("Server's offline — can't cancel right now", kind: .info)
             return
         }
         Task {
@@ -473,9 +865,9 @@ public final class AppState: ObservableObject {
                     jobId: id
                 )
                 await self.refreshJobsFromBackend()
-                self.showToast("job cancelled on the server")
+                self.showToast("Job cancelled on the server")
             } catch {
-                self.showToast("couldn't cancel the job: \(error.localizedDescription)", kind: .error)
+                self.showToast("Couldn't cancel the job: \(error.localizedDescription)", kind: .error)
             }
         }
     }
@@ -483,22 +875,24 @@ public final class AppState: ObservableObject {
     public func retryJob(id: String) {
         guard let job = jobs.first(where: { $0.id == id }) else { return }
         guard isServerOnline, !serverConfig.bearerToken.isEmpty else {
-            showToast("server's offline — can't retry right now", kind: .info)
+            showToast("Server's offline — can't retry right now", kind: .info)
             return
         }
         Task {
+            await self.ensureNotificationAuthorizationIfNeeded()
             do {
-                _ = try await backendClient.submitJob(
+                let created = try await backendClient.submitJob(
                     baseUrl: serverConfig.backendUrl,
                     token: serverConfig.bearerToken,
                     appleMusicUrl: job.url,
                     name: job.name,
                     destinationId: selectedDestinationId
                 )
+                self.trackSubmittedJob(id: created.id)
                 await self.refreshJobsFromBackend()
-                self.showToast("retry queued as a new job")
+                self.showToast("Retry queued as a new job")
             } catch {
-                self.showToast("retry failed: \(error.localizedDescription)", kind: .error)
+                self.showToast("Retry failed: \(error.localizedDescription)", kind: .error)
             }
         }
     }
@@ -508,8 +902,34 @@ public final class AppState: ObservableObject {
         for j in toDismiss {
             dismissedJobIds.insert(j.id)
         }
+        saveDismissedJobIds()
         jobs.removeAll { $0.state == .completed || $0.state == .cancelled }
-        showToast("cleared finished jobs")
+        showToast("Cleared finished jobs")
+
+        if isServerOnline, !serverConfig.bearerToken.isEmpty {
+            Task {
+                try? await backendClient.clearDoneJobs(
+                    baseUrl: serverConfig.backendUrl,
+                    token: serverConfig.bearerToken
+                )
+            }
+        }
+    }
+
+    public func dismissJob(id: String) {
+        dismissedJobIds.insert(id)
+        saveDismissedJobIds()
+        jobs.removeAll { $0.id == id }
+
+        if isServerOnline, !serverConfig.bearerToken.isEmpty {
+            Task {
+                try? await backendClient.deleteJob(
+                    baseUrl: serverConfig.backendUrl,
+                    token: serverConfig.bearerToken,
+                    jobId: id
+                )
+            }
+        }
     }
     
     public func testServerConnection() {
@@ -522,7 +942,7 @@ public final class AppState: ObservableObject {
     @discardableResult
     public func checkServerConnection() async -> Bool {
         isCheckingServer = true
-        serverStatusMessage = "checking \(serverConfig.backendUrl)..."
+        serverStatusMessage = "Checking \(serverConfig.backendUrl)..."
         
         defer {
             isCheckingServer = false
@@ -535,14 +955,14 @@ public final class AppState: ObservableObject {
             self.serverConfig.isConnected = true
             self.serverConfig.lastChecked = Date()
             let amdlStatus = health.services?.amdl?.available == true ? "amdl ready" : "amdl unavailable"
-            self.serverStatusMessage = "online (v\(health.version), \(amdlStatus))"
+            self.serverStatusMessage = "Online (v\(health.version), \(amdlStatus))"
             await self.loadDestinations()
             await self.refreshJobsFromBackend()
             return true
         } catch {
             self.isServerOnline = false
             self.serverConfig.isConnected = false
-            self.serverStatusMessage = "unreachable: \(error.localizedDescription)"
+            self.serverStatusMessage = "Unreachable: \(error.localizedDescription)"
             return false
         }
     }
@@ -557,6 +977,42 @@ public final class AppState: ObservableObject {
         }
     }
     
+    private static let isoFormatterWithFractional: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
+    private static let isoFormatterStandard: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter
+    }()
+
+    private func parseISO8601Date(_ string: String?) -> Date? {
+        guard let string, !string.isEmpty else { return nil }
+        return Self.isoFormatterWithFractional.date(from: string)
+            ?? Self.isoFormatterStandard.date(from: string)
+    }
+
+    private func sanitizeProgressHint(_ hint: String?) -> String? {
+        guard var text = hint?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            return nil
+        }
+        let replacements = [
+            ("; awaiting Navidrome index cycle", ""),
+            (" and verified in Navidrome", ""),
+            (". Verifying in Navidrome...", "")
+        ]
+        for (target, replacement) in replacements {
+            text = text.replacingOccurrences(of: target, with: replacement, options: .caseInsensitive)
+        }
+        if text.localizedCaseInsensitiveContains("Waiting for Navidrome") {
+            return "Finalizing download..."
+        }
+        return text
+    }
+
     public func refreshJobsFromBackend() async {
         guard isServerOnline, !serverConfig.bearerToken.isEmpty else { return }
         if jobs.isEmpty { isLoadingJobs = true }
@@ -576,14 +1032,16 @@ public final class AppState: ObservableObject {
                     name: s.name,
                     state: JobState(rawValue: s.state) ?? .queued,
                     stage: s.stage.flatMap { JobStage(rawValue: $0) },
-                    progressHint: s.progressHint,
+                    progressHint: sanitizeProgressHint(s.progressHint),
                     progressPercent: s.progressPercent,
                     progressCompleted: s.progressCompleted,
                     progressTotal: s.progressTotal,
                     etaSeconds: s.etaSeconds,
                     speedText: s.speedText,
-                    createdAt: ISO8601DateFormatter().date(from: s.createdAt) ?? Date(),
-                    updatedAt: ISO8601DateFormatter().date(from: s.updatedAt) ?? Date(),
+                    createdAt: parseISO8601Date(s.createdAt) ?? Date(),
+                    updatedAt: parseISO8601Date(s.updatedAt) ?? Date(),
+                    startedAt: parseISO8601Date(s.startedAt),
+                    finishedAt: parseISO8601Date(s.finishedAt),
                     exitCode: s.exitCode,
                     stdoutTail: s.stdoutTail,
                     stderrTail: s.stderrTail,
@@ -592,23 +1050,44 @@ public final class AppState: ObservableObject {
                 )
             }
             self.jobs = serverJobs.filter { !self.dismissedJobIds.contains($0.id) }
-            
-            // Dispatch notification when a download finishes
-            if self.notifyOnCompletion {
-                for job in serverJobs {
+            self.consecutivePollFailures = 0
+
+            // Dispatch notifications whenever an observed/tracked download finishes
+            // (succeeds or fails), and persist tracking across background/relaunches.
+            var trackedChanged = false
+            var notifiedChanged = false
+            for job in serverJobs {
+                if job.state.isActive {
+                    if self.trackedActiveJobIds.insert(job.id).inserted {
+                        trackedChanged = true
+                    }
+                } else {
                     let prevState = self.previousJobStates[job.id]
-                    if job.state == .completed && prevState != nil && prevState != .completed && !self.notifiedJobIds.contains(job.id) {
-                        self.notifiedJobIds.insert(job.id)
+                    let wasActive = (prevState?.isActive == true) || self.trackedActiveJobIds.contains(job.id)
+                    let shouldNotifyState = (job.state == .completed || job.state == .failed)
+
+                    if self.notifyOnCompletion && wasActive && shouldNotifyState && !self.notifiedJobIds.contains(job.id) {
+                        if self.notifiedJobIds.insert(job.id).inserted {
+                            notifiedChanged = true
+                        }
                         self.postCompletionNotification(for: job)
                     }
-                    self.previousJobStates[job.id] = job.state
+
+                    if self.trackedActiveJobIds.remove(job.id) != nil {
+                        trackedChanged = true
+                    }
                 }
-            } else {
-                for job in serverJobs {
-                    self.previousJobStates[job.id] = job.state
-                }
+                self.previousJobStates[job.id] = job.state
             }
+            if trackedChanged { self.saveTrackedActiveJobIds() }
+            if notifiedChanged { self.saveNotifiedJobIds() }
         } catch {
+            consecutivePollFailures += 1
+            if consecutivePollFailures >= 2 {
+                isServerOnline = false
+                serverConfig.isConnected = false
+                serverStatusMessage = "Unreachable: \(error.localizedDescription)"
+            }
             print("[AppState] Error fetching jobs: \(error.localizedDescription)")
         }
     }
@@ -616,11 +1095,22 @@ public final class AppState: ObservableObject {
     private func postCompletionNotification(for job: Job) {
         #if canImport(UserNotifications)
         let content = UNMutableNotificationContent()
-        content.title = "download complete"
-        content.body = "\(job.name) is ready in your library."
+        if job.state == .failed {
+            content.title = "Download Failed"
+            content.body = job.progressHint ?? "\(job.name) failed to download."
+        } else {
+            content.title = "Download Complete"
+            if job.addedTracks.count > 0 {
+                let countWord = job.addedTracks.count == 1 ? "track" : "tracks"
+                content.body = "\(job.name) (\(job.addedTracks.count) \(countWord)) has finished downloading."
+            } else {
+                content.body = "\(job.name) has finished downloading."
+            }
+        }
         content.sound = .default
-        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 0.1, repeats: false)
-        let request = UNNotificationRequest(identifier: "musiclab-job-\(job.id)", content: content, trigger: trigger)
+        content.userInfo = ["jobId": job.id]
+        // Nil trigger delivers immediately (including foreground and background task endings).
+        let request = UNNotificationRequest(identifier: "musiclab-job-\(job.id)", content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request) { error in
             if let error {
                 print("[AppState] Error scheduling notification: \(error.localizedDescription)")
@@ -692,9 +1182,13 @@ public final class AppState: ObservableObject {
         }
     }
     
+    public func persistDraftConfig() {
+        persistConfig()
+    }
+
     public func saveConfig() {
         persistConfig()
-        showToast("settings saved")
+        showToast("Settings saved")
     }
     
     /// Marks first-run setup complete and persists the entered config.
@@ -702,6 +1196,7 @@ public final class AppState: ObservableObject {
         persistConfig()
         UserDefaults.standard.set(true, forKey: DefaultsKey.onboardingComplete)
         hasCompletedOnboarding = true
+        Task { await self.syncNotificationAuthorization(requestIfNotDetermined: self.notifyOnCompletion) }
     }
     
     /// Defers setup: jumps to Settings so the user can configure manually.
@@ -709,5 +1204,6 @@ public final class AppState: ObservableObject {
         UserDefaults.standard.set(true, forKey: DefaultsKey.onboardingComplete)
         hasCompletedOnboarding = true
         selectedTab = .settings
+        Task { await self.syncNotificationAuthorization(requestIfNotDetermined: self.notifyOnCompletion) }
     }
 }
